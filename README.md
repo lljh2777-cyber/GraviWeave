@@ -10,7 +10,7 @@ GraviWeave 是一个 Antigravity 插件。可以从对话或任务控制台把�
 
 | 工具 | 用途 |
 | --- | --- |
-| `codex_run` | 在指定绝对目录异步派工给本机 Codex；传入 `thread_id` 时继续原会话；目录被占用时返回 `blocked: true` 与占用任务 ID |
+| `codex_run` | 在指定绝对目录异步派工，可为本轮指定模型、推理强度和速度。传入 `thread_id` 时继续原会话。目录被占用时返回 `blocked: true` 与占用任务 ID |
 | `codex_result` | 按 `task_id` 查询状态和结果（支持最多等待 20 秒）；终态返回文件变更、命令退出码和 Codex 总结 |
 | `codex_list` | 列出当前 MCP 实例保留的任务摘要（含 `prompt_preview` 与时间戳），支持按项目目录过滤或只看待处理任务 |
 | `codex_stop` | 请求停止指定任务；需用 `codex_result` 确认实际终态，已写入的修改保留 |
@@ -76,6 +76,10 @@ agy plugin install .
 ### 从对话派工
 
 在 Antigravity 对话中输入 `/graviweave`，然后说“让 Codex 修复当前项目的 CSV 导出乱码。运行相关测试，必要检查通过后就结束。”完成后可以说“继续，给文件名加上日期”，或在执行中说“停一下”。
+
+例如，“让 Codex 检查 README，用 Standard，推理强度用 medium，模型沿用默认”。Gemini 会在 `codex_run` 里填入 `speed: "standard"` 和 `reasoning_effort: "medium"`，省略 `model`。说“模型、强度和速度按任务自行选择”可让 Gemini 代选。普通派工省略这三个可选参数。
+
+每次派工或续做都按目标目录当前生效的 Codex 默认值解析省略项。模型优先使用本轮指定值，其次使用插件配置的 `GRAVIWEAVE_MODEL`。可指定的速度为 `fast` 和 `standard`。Standard 可以覆盖本机 Fast。按次选择需要 Codex CLI 0.151.0 或更高版本。任务详情和 `codex_result.requested_settings` 可核对本轮请求；服务端实际采用的处理档位以提供方为准。
 
 - **多 worktree 并行**：用 Git 手动创建 worktree，派工时分别指定目录。同一个 MCP 实例可同时运行不同 worktree 的任务，每个 worktree 一次执行一项。普通目录或 worktree 的执行范围重叠时，后一个任务会收到占用它的任务 ID。
 - **查询与续做**：每次执行用 `task_id` 查询或停止。续做用 `thread_id`，执行目录沿用会话原 `cwd`。Git 会话须匹配原项目、worktree 和分支；detached HEAD 须仍指向原提交；历史会话按原 `cwd` 校验并提示缺少原分支记录。

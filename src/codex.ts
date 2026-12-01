@@ -1,6 +1,15 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { Codex, type ThreadEvent } from '@openai/codex-sdk';
+import { runConfiguredTurn, UnsupportedAppServer } from './codex-turn.js';
+
+export type RunSettings = {
+  model?: string;
+  reasoning_effort?: string;
+  speed?: 'standard' | 'fast';
+};
+
+export type RunEvent = ThreadEvent | { type: 'turn.completed' };
 
 export type CodexRuntime = {
   executable: string;
@@ -41,7 +50,18 @@ export async function* runCodex(
   prompt: string,
   threadId: string | undefined,
   signal: AbortSignal,
-): AsyncGenerator<ThreadEvent> {
+  settings: RunSettings = {},
+): AsyncGenerator<RunEvent> {
+  const customized = !!(settings.model || settings.reasoning_effort || settings.speed);
+  if (threadId || customized) {
+    try {
+      yield* runConfiguredTurn(runtime, cwd, prompt, threadId, signal, settings);
+      return;
+    } catch (error) {
+      // Older CLIs can still resume ordinary jobs through the original SDK path.
+      if (!(error instanceof UnsupportedAppServer) || customized || signal.aborted) throw error;
+    }
+  }
   const codex = new Codex({ codexPathOverride: runtime.executable });
   const options = {
     workingDirectory: cwd,

@@ -19,7 +19,7 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.4.2' });
+const server = new McpServer({ name: 'graviweave', version: '0.5.0' });
 const identifier = z.string().trim().min(1);
 let closing = false;
 
@@ -37,15 +37,18 @@ async function respond(run: () => Record<string, unknown> | Promise<Record<strin
 }
 
 server.registerTool('codex_run', {
-  description: '在指定目录异步派工给本地 Codex。不同 worktree 可同时执行。提供 thread_id 时继续该会话。blocked 为 true 时 task_id 指向占用目录的旧任务。',
+  description: '在指定目录异步派工给本地 Codex。不同 worktree 可并行。提供 thread_id 时续做。模型、推理强度、速度仅用于本轮：填写用户指定的项；用户授权按任务选择时可代选；普通派工及要求沿用默认的项一律省略。blocked 为 true 时 task_id 指向占用目录的旧任务。',
   inputSchema: z.object({
     prompt: z.string().trim().min(1),
     cwd: z.string().min(1),
     thread_id: identifier.optional(),
+    model: identifier.optional().describe('本轮 Codex 模型 ID。省略时沿用插件或本机默认模型。'),
+    reasoning_effort: identifier.optional().describe('所选模型支持的推理强度，例如 medium、high、max。省略时沿用默认。'),
+    speed: z.enum(['fast', 'standard']).optional().describe('本轮请求的速度。standard 显式使用标准速度，fast 请求加速，省略时沿用默认。'),
     confirm_exited_task_id: identifier.optional().describe('仅在用户明确确认这条 unknown 任务的旧执行已退出后，填写该任务 ID 解除目录占用。'),
   }),
-}, ({ prompt, cwd, thread_id, confirm_exited_task_id }) =>
-  respond(() => tasks.run(prompt, cwd, thread_id, confirm_exited_task_id)));
+}, ({ prompt, cwd, thread_id, confirm_exited_task_id, ...settings }) =>
+  respond(() => tasks.run(prompt, cwd, thread_id, confirm_exited_task_id, settings)));
 
 server.registerTool('codex_result', {
   description: '查询任务状态和结果。执行中可等待最多 20 秒。终态返回可取得的文件、命令退出码和 Codex 总结。',

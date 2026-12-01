@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.4.2' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.5.0' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -232,6 +232,13 @@ function renderDetail(data) {
   const { task, current } = data;
   const view = $('detail');
   view.replaceChildren(detailHeader(), tag(task), el('strong', task.prompt_preview || task.progress), el('p', task.task_id + ' · ' + task.cwd, 'path'));
+  const settings = task.requested_settings;
+  const speed = { fast: 'Fast', standard: 'Standard' };
+  const request = section('本次派工设置');
+  request.append(el('p', settings
+    ? '模型：' + (settings.model ?? '沿用默认') + ' · 推理强度：' + (settings.reasoning_effort ?? '沿用默认') + ' · 请求速度：' + (speed[settings.speed] ?? '沿用默认')
+    : '此历史任务未记录派工设置。'));
+  view.append(request);
   const result = section('Codex 总结与状态');
   const progress = el('pre', task.codex_summary || task.progress);
   progress.id = 'detail-progress';

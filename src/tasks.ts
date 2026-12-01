@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codexError, getCodexRuntime, runCodex, type CodexRuntime } from './codex.js';
+import { codexError, getCodexRuntime, runCodex, type CodexRuntime, type RunSettings } from './codex.js';
 import { TaskHistory, type TaskResultFields } from './task-history.js';
 import { inspectWorkspace, overlaps, pathKey, projectDirectory, sameDirectory, type Workspace } from './workspaces.js';
 
@@ -20,6 +20,7 @@ type Task = TaskResultFields & {
   finished_at?: string;
   notice?: string;
   runtime: CodexRuntime;
+  requested_settings?: RunSettings;
   status: Status;
   progress: string;
   error?: string;
@@ -69,7 +70,7 @@ export class Tasks {
     if (interrupted || retained.length < this.records.length) this.save(retained);
   }
 
-  run(prompt: string, cwd: string, threadId?: string, confirmExitedTaskId?: string) {
+  run(prompt: string, cwd: string, threadId?: string, confirmExitedTaskId?: string, settings: RunSettings = {}) {
     let directory = projectDirectory(cwd);
     let workspace = inspectWorkspace(directory);
     let notice: string | undefined;
@@ -103,7 +104,8 @@ export class Tasks {
       return { ...this.view(blocker), blocked: true, error };
     }
 
-    const runtime = (this.deps.getCodexRuntime ?? getCodexRuntime)();
+    const defaults = (this.deps.getCodexRuntime ?? getCodexRuntime)();
+    const runtime = { ...defaults, model: settings.model ?? defaults.model };
     const task: RunningTask = {
       task_id: randomUUID(),
       cwd: directory,
@@ -113,6 +115,7 @@ export class Tasks {
       workspace,
       notice,
       runtime,
+      requested_settings: { ...settings },
       status: 'running',
       started_at: new Date().toISOString(),
       progress: '正在启动 Codex。',
@@ -240,7 +243,8 @@ export class Tasks {
     const task = this.find(taskId);
     const result = this.history.details(task);
     return {
-      ...this.summary(task), runtime: task.runtime, notice: task.notice, codex_summary: result.codex_summary,
+      ...this.summary(task), runtime: task.runtime, requested_settings: task.requested_settings,
+      notice: task.notice, codex_summary: result.codex_summary,
       error: result.full_error ?? task.error, prompt_preview: task.prompt_preview, changed_files: result.changed_files ?? [],
       commands: result.commands ?? [], common_dir: task.workspace?.commonDir ?? null, legacy: !task.workspace,
     };
@@ -295,7 +299,8 @@ export class Tasks {
 
   private view(task: Task) {
     const { codex_summary, changed_files, commands } = this.history.details(task);
-    const result = { ...this.summary(task), runtime: task.runtime, codex_summary: codex_summary?.slice(0, 6000), notice: task.notice };
+    const result = { ...this.summary(task), runtime: task.runtime, requested_settings: task.requested_settings,
+      codex_summary: codex_summary?.slice(0, 6000), notice: task.notice };
     return isActive(task.status) ? result : {
       ...result, changed_files, commands: commands?.map((item) => ({ ...item, command: item.command.slice(0, 500) })),
     };
@@ -342,7 +347,7 @@ export class Tasks {
     const commandIds = new Set<string>();
     try {
       const run = this.deps.runCodex ?? runCodex;
-      for await (const event of run(task.runtime, task.cwd, prompt, task.thread_id, signal)) {
+      for await (const event of run(task.runtime, task.cwd, prompt, task.thread_id, signal, task.requested_settings)) {
         switch (event.type) {
           case 'thread.started':
             if (task.thread_id && event.thread_id !== task.thread_id) {
