@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { codexError } from './codex.js';
+import { Panel, PANEL_MIME_TYPE, PANEL_RESOURCE_URI, readPanelHtml } from './panel.js';
 import { Tasks } from './tasks.js';
 
 const dataDirectory = process.env.PLUGIN_DATA;
@@ -11,7 +13,14 @@ if (!dataDirectory || !isAbsolute(dataDirectory)) {
 }
 
 const tasks = new Tasks(dataDirectory);
-const server = new McpServer({ name: 'graviweave', version: '0.3.1' });
+const panelMeta = {
+  instanceId: randomUUID().slice(0, 8),
+  startedAt: new Date().toISOString(),
+  dataDirectory,
+};
+const panel = new Panel(tasks, panelMeta);
+const appOnly = { ui: { visibility: ['app'] } };
+const server = new McpServer({ name: 'graviweave', version: '0.4.0' });
 const identifier = z.string().trim().min(1);
 
 async function respond(run: () => Record<string, unknown> | Promise<Record<string, unknown>>) {
@@ -59,6 +68,70 @@ server.registerTool('codex_stop', {
   description: '请求停止指定任务。用 codex_result 确认实际终态，已写入的修改保留。',
   inputSchema: z.object({ task_id: identifier }),
 }, ({ task_id }) => respond(() => tasks.stop(task_id)));
+
+server.registerResource('graviweave_panel_html', PANEL_RESOURCE_URI, {
+  title: 'GraviWeave Panel',
+  description: 'GraviWeave 多项目任务控制台',
+  mimeType: PANEL_MIME_TYPE,
+  _meta: { ui: { prefersBorder: false } },
+}, (uri) => ({
+  contents: [{
+    uri: uri.href,
+    mimeType: PANEL_MIME_TYPE,
+    text: readPanelHtml(),
+    _meta: { ui: { prefersBorder: false } },
+  }],
+}));
+
+server.registerTool('graviweave_panel', {
+  title: 'GraviWeave',
+  description: '打开 GraviWeave 多项目任务面板（支持侧栏和全局页）。',
+  annotations: { readOnlyHint: true },
+  inputSchema: z.object({}),
+  _meta: {
+    ui: { resourceUri: PANEL_RESOURCE_URI },
+    'com.google.antigravity/ui': {
+      entrypoints: [
+        { type: 'aux_pane', title: 'GraviWeave' },
+        { type: 'global', title: 'GraviWeave' },
+      ],
+    },
+  },
+}, () => ({ content: [{ type: 'text', text: '已打开 GraviWeave 任务控制台。' }] }));
+
+server.registerTool('panel_state', {
+  description: '查询项目、所选项目的工作目录、占用和任务摘要。',
+  annotations: { readOnlyHint: true },
+  inputSchema: z.object({
+    project_id: identifier.optional(),
+    active_only: z.boolean().optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  }),
+  _meta: appOnly,
+}, ({ project_id, active_only, limit }) => respond(() => panel.state({ projectId: project_id, activeOnly: active_only, limit })));
+
+server.registerTool('panel_projects', {
+  description: '登记或移除手动添加的项目目录。',
+  inputSchema: z.object({ action: z.enum(['add', 'remove']), cwd: identifier.optional(), project_id: identifier.optional() }),
+  _meta: appOnly,
+}, ({ action, cwd, project_id }) => respond(() => {
+  if (action === 'add' && cwd) return panel.editProject({ action, cwd });
+  if (action === 'remove' && project_id) return panel.editProject({ action, project_id });
+  throw new Error(action === 'add' ? '请输入项目绝对路径。' : '请选择要移除登记的项目。');
+}));
+
+server.registerTool('panel_task_detail', {
+  description: '读取任务事件、命令及工作目录当前的 Git 状态。',
+  annotations: { readOnlyHint: true },
+  inputSchema: z.object({ task_id: identifier }),
+  _meta: appOnly,
+}, ({ task_id }) => respond(() => panel.detail(task_id)));
+
+server.registerTool('panel_confirm_exit', {
+  description: '在用户已核实旧执行退出后解除该 unknown 任务的占用。',
+  inputSchema: z.object({ task_id: identifier, cwd: identifier, confirmed: z.literal(true) }),
+  _meta: appOnly,
+}, ({ task_id, cwd }) => respond(() => tasks.confirmExited(task_id, cwd)));
 
 process.stdin.once('end', () => tasks.close());
 await server.connect(new StdioServerTransport());

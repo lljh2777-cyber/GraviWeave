@@ -24,6 +24,7 @@ type Task = {
   progress: string;
   codex_summary?: string;
   error?: string;
+  full_error?: string;
   changed_files: string[];
   commands: { command: string; exit_code: number | null }[];
 };
@@ -104,10 +105,7 @@ export class Tasks {
 
     const directoryScope = workspace.worktree ?? directory;
     if (confirmExitedTaskId) this.confirmExit(confirmExitedTaskId, directoryScope);
-    const blocker = this.records.find((task) =>
-      (this.active.has(task.task_id) || (task.status === 'unknown' && !task.exit_confirmed)) &&
-      overlaps(scope(task), directoryScope),
-    );
+    const blocker = this.findBlocker(directoryScope);
     if (blocker) {
       const error = blocker.status === 'unknown' ? unknownProgress : `工作目录由任务 ${blocker.task_id} 占用。`;
       return { ...this.view(blocker), blocked: true, error };
@@ -176,6 +174,21 @@ export class Tasks {
     this.save(this.retainedRecords(records));
   }
 
+  confirmExited(taskId: string, cwd: string) {
+    const directory = projectDirectory(cwd);
+    this.confirmExit(taskId, inspectWorkspace(directory).worktree ?? directory);
+    return this.summary(this.find(taskId));
+  }
+
+  private findBlocker(directoryScope: string) {
+    return this.records.find((task) => isPending(task) && overlaps(scope(task), directoryScope));
+  }
+
+  occupation(directoryScope: string) {
+    const task = this.findBlocker(directoryScope);
+    return task ? { task_id: task.task_id, status: task.status } : null;
+  }
+
   async result(taskId: string, waitSeconds: number) {
     const task = this.find(taskId);
     const active = this.active.get(taskId);
@@ -207,18 +220,37 @@ export class Tasks {
         : records.filter((task) => overlaps(scope(task), directory));
     }
 
-    const newestFirst = records.slice().reverse();
-    const pending = newestFirst.filter(isPending);
-    const ordered = activeOnly
-      ? pending
-      : pending.concat(newestFirst.filter((task) => !isPending(task)).sort(newestFinishedFirst));
+    const ordered = this.ordered(records, activeOnly);
     const total = ordered.length;
-    const tasks = ordered.slice(0, limit ?? (activeOnly ? total : 10)).map((task) => {
-      const summary = { ...this.summary(task), prompt_preview: task.prompt_preview };
-      if (summary.error) summary.error = truncate(summary.error, 200);
-      return summary;
-    });
+    const tasks = ordered.slice(0, limit ?? (activeOnly ? total : 10)).map((task) => this.listSummary(task));
     return { tasks, total };
+  }
+
+  private ordered(records: Task[], activeOnly = false) {
+    const newest = records.slice().reverse();
+    const pending = newest.filter(isPending);
+    return activeOnly ? pending : pending.concat(newest.filter((task) => !isPending(task)).sort(newestFinishedFirst));
+  }
+
+  private listSummary(task: Task) {
+    const summary = { ...this.summary(task), prompt_preview: task.prompt_preview };
+    if (summary.error) summary.error = truncate(summary.error, 200);
+    return summary;
+  }
+
+  panelRows() {
+    return this.ordered(this.records).map((task) => ({
+      ...this.listSummary(task), common_dir: task.workspace?.commonDir ?? null, legacy: !task.workspace,
+    }));
+  }
+
+  panelDetail(taskId: string) {
+    const task = this.find(taskId);
+    return {
+      ...this.summary(task), runtime: task.runtime, notice: task.notice, codex_summary: task.codex_summary,
+      error: task.full_error ?? task.error, prompt_preview: task.prompt_preview, changed_files: task.changed_files ?? [],
+      commands: task.commands ?? [], common_dir: task.workspace?.commonDir ?? null, legacy: !task.workspace,
+    };
   }
 
   stop(taskId: string) {
@@ -265,8 +297,10 @@ export class Tasks {
 
   private view(task: Task) {
     const { runtime, codex_summary, notice, changed_files, commands } = task;
-    const result = { ...this.summary(task), runtime, codex_summary, notice };
-    return isActive(task.status) ? result : { ...result, changed_files, commands };
+    const result = { ...this.summary(task), runtime, codex_summary: codex_summary?.slice(0, 6000), notice };
+    return isActive(task.status) ? result : {
+      ...result, changed_files, commands: commands?.map((item) => ({ ...item, command: item.command.slice(0, 500) })),
+    };
   }
 
   private retainedRecords(records: Task[]): Task[] {
@@ -345,7 +379,7 @@ export class Tasks {
               if (task.status === 'running') task.progress = 'Codex 正在执行项目命令。';
               if (event.type === 'item.completed' && !commandIds.has(item.id)) {
                 commandIds.add(item.id);
-                task.commands.push({ command: item.command.slice(0, 500), exit_code: item.exit_code ?? null });
+                task.commands.push({ command: item.command, exit_code: item.exit_code ?? null });
                 this.persist(task);
               }
             }
@@ -366,23 +400,25 @@ export class Tasks {
     if (completed) {
       task.status = 'completed';
       task.progress = 'Codex 执行结束。';
-      task.codex_summary = lastMessage?.slice(0, 6000);
-    } else if (failure !== undefined) {
-      task.status = 'failed';
-      task.progress = 'Codex 执行失败。';
-      task.error = codexError(failure);
-    } else if (signal.aborted) {
+      task.codex_summary = lastMessage;
+    } else if (signal.aborted && failure === undefined) {
       task.status = 'cancelled';
       task.progress = 'Codex 执行已停止，已写入的修改保留。';
     } else {
       task.status = 'failed';
       task.progress = 'Codex 执行失败。';
-      task.error = codexError(streamError ?? 'Codex 执行结束，未收到任务完成事件。');
+      const reason = failure ?? streamError ?? 'Codex 执行结束，未收到任务完成事件。';
+      task.error = codexError(reason);
+      const full = codexError(reason, Infinity);
+      if (full !== task.error) task.full_error = full;
     }
     task.finished_at = new Date().toISOString();
     task.finished_order = ++this.finishedOrder;
     const storageError = this.persist(task);
-    if (storageError) task.error = task.error ? `${task.error}\n${storageError}` : storageError;
+    if (storageError) {
+      task.error = task.error ? `${task.error}\n${storageError}` : storageError;
+      if (task.full_error) task.full_error += '\n' + storageError;
+    }
     this.active.delete(task.task_id);
   }
 }

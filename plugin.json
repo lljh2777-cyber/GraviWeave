@@ -2,6 +2,6 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "graviweave",
   "displayName": "GraviWeave",
-  "version": "0.3.1",
-  "description": "从 Antigravity 对话向本机 Codex 派工，支持 Git worktree 并行执行、任务列表、续做和停止。"
+  "version": "0.4.0",
+  "description": "在 Antigravity 全局页或对话侧栏管理多项目 Codex 任务，查看 worktree 占用和结果，派工、续做或停止任务。"
 }

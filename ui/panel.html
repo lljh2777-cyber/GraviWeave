@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GraviWeave</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --surface: var(--color-background-primary, Canvas);
+  --muted-surface: var(--color-background-secondary, color-mix(in srgb, Canvas 96%, CanvasText));
+  --ink: var(--color-text-primary, CanvasText);
+  --muted: var(--color-text-secondary, color-mix(in srgb, CanvasText 70%, Canvas));
+  --line: var(--color-border-primary, color-mix(in srgb, CanvasText 22%, Canvas));
+  --accent: var(--color-text-info, LinkText);
+  --tint: var(--color-background-info, color-mix(in srgb, var(--accent) 10%, Canvas));
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--surface); color: var(--ink); font: 14px/1.5 var(--font-sans, system-ui, sans-serif); }
+main { max-width: 1200px; margin: auto; padding: clamp(12px, 2.5vw, 28px); }
+header, .bar, .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+header { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 16px; }
+h1,h2,h3,p { margin: 0; }
+h1 { font-size: 21px; letter-spacing: -.025em; }
+h2 { font-size: 16px; } h3 { font-size: 14px; }
+button,input,textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 5px 10px; }
+button:hover { background: var(--muted-surface); }
+button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .48; cursor: default; }
+button.primary { background: var(--tint); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+input,textarea { width: 100%; padding: 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); }
+textarea { min-height: 72px; resize: vertical; }
+form, .stack { display: grid; gap: 8px; }
+.layout { display: grid; gap: 20px; align-items: start; }
+aside,.content { min-width: 0; }
+.content { display: grid; gap: 18px; }
+.bar { margin-bottom: 8px; }
+.actions { justify-content: flex-start; }
+.panel { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.project,.task { width: 100%; text-align: left; overflow-wrap: anywhere; display: grid; gap: 3px; }
+.project { padding: 9px; } .task { padding: 9px 11px; }
+.project[aria-current=true],.task[aria-current=true] { border-color: var(--accent); background: var(--tint); }
+.row,.file-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.tag { font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--muted-surface); }
+.live { color: var(--accent); background: var(--tint); }
+.warn { color: var(--color-text-warning, #956800); }
+.bad { color: var(--color-text-danger, #bb3435); }
+.ok { color: var(--color-text-success, #248449); }
+.muted,.path,time,small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.path,code,pre { font-family: var(--font-mono, ui-monospace, Consolas, monospace); }
+pre { margin: 4px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#notice { margin-bottom: 12px; overflow-wrap: anywhere; }
+#projects { max-height: 180px; overflow: auto; }
+#registration,#composer,#confirm { margin-top: 8px; }
+#detail { display: grid; gap: 12px; }
+.file-row button { text-align: left; padding: 2px 6px; overflow-wrap: anywhere; }
+.item { border-top: 1px solid var(--line); padding-top: 8px; overflow-wrap: anywhere; }
+details summary { cursor: pointer; }
+footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
+@media (min-width:640px) { .layout { grid-template-columns: minmax(155px,24%) minmax(0,1fr); } #projects { max-height: none; } }
+</style>
+</head>
+<body>
+<main>
+<header><h1>GraviWeave</h1><button id="refresh" type="button">刷新</button></header>
+<p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
+<div class="layout">
+<aside aria-label="项目">
+<div class="bar"><h2>项目</h2><button id="add" type="button">添加项目</button></div>
+<form id="registration" hidden><label>项目绝对路径<input id="directory" required autocomplete="off" spellcheck="false"></label><div class="actions"><button class="primary">登记</button><button id="cancel-registration" type="button">取消</button></div></form>
+<div id="projects" class="stack"></div>
+</aside>
+<div class="content">
+<section id="workspace-section" hidden>
+<div class="bar"><h2 id="project-title">工作目录</h2><button id="unregister" type="button" hidden>移除登记</button></div>
+<p id="project-path" class="path"></p><p id="workspace-warning" class="warn"></p>
+<div id="worktrees" class="stack"></div>
+<div id="confirm" class="panel" hidden><p id="confirm-copy"></p><div class="actions"><button id="confirm-yes">我已确认旧执行退出</button><button id="confirm-no">取消</button></div></div>
+<form id="composer" class="panel" hidden><h3 id="compose-title"></h3><p id="target" class="path"></p><label>任务要求<textarea id="prompt" required></textarea></label><div class="actions"><button id="submit" class="primary">派工</button><button id="cancel-compose" type="button">取消</button></div></form>
+</section>
+<section id="task-section" hidden><div class="bar"><h2 id="task-title">任务</h2></div><div id="tasks" class="stack"></div></section>
+<section id="detail" class="panel" hidden aria-label="任务详情"></section>
+</div></div>
+<footer><details><summary>服务信息</summary><p id="connection" class="path"></p></details></footer>
+</main>
+<script type="module">
+/* compiled panel */
+</script>
+</body>
+</html>

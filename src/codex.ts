@@ -55,11 +55,11 @@ export async function* runCodex(
   yield* events;
 }
 
-export function codexError(message: string): string {
+export function codexError(message: string, detailLimit = 1600): string {
   if (/not logged in|missing bearer|authentication required|unauthenticated|invalid_grant|token_expired|\b401 Unauthorized\b/i.test(message)) {
     return 'Codex 登录不可用，请在本机完成登录后再试。';
   }
-  const detail = message.trim().slice(0, 1600);
+  const detail = message.trim().slice(0, detailLimit);
   if (/EACCES|EPERM|permission denied|access is denied|sandbox.*(?:denied|failed|setup)|approval.*never/i.test(message)) {
     return `当前权限不允许 Codex 执行这项操作。${detail}`;
   }
