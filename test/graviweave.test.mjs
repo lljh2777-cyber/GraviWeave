@@ -72,6 +72,52 @@ test('simultaneous panel views share three worktree inspections and preserve Git
   assert.equal(active, 0);
 });
 
+test('live progress follows concurrent commands and counts only recorded file changes', async () => {
+  const command = (type, id, text, exit_code) => ({
+    type, item: { type: 'command_execution', id, command: text, exit_code },
+  });
+  const powershell = '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "npm test"';
+  const first = command('item.started', 'first', powershell);
+  const gitCommand = "/bin/bash -lc 'git status --short -- private-path'";
+  const second = command('item.started', 'second', gitCommand);
+  const endFirst = command('item.completed', 'first', powershell, 1);
+  const endSecond = command('item.completed', 'second', gitCommand, 0);
+  const files = { type: 'item.completed', item: { type: 'file_change', status: 'completed',
+    changes: [{ path: 'src/a.ts' }, { path: 'src/b.ts' }, { path: 'src/a.ts' }] } };
+  const steps = [
+    [first, { ...first, type: 'item.updated' }, second],
+    [files, files],
+    [endFirst, endFirst, { ...first, type: 'item.updated' }],
+    [endSecond],
+  ];
+  const snapshots = [];
+  const { tasks } = startStore('live-progress', {
+    async *runCodex() {
+      for (const events of steps) {
+        yield* events;
+        snapshots.push(tasks.panelRows()[0].progress);
+      }
+      tasks.stop(tasks.panelRows()[0].task_id);
+      yield command('item.started', 'late', 'npm run build');
+      yield files;
+      snapshots.push(tasks.panelRows()[0].progress);
+    },
+  }, [row('orphan', beta, { status: 'running', progress: '正在执行旧命令' })]);
+  assert.match(tasks.panelDetail('orphan').progress, /状态待核对/);
+  const { task_id } = tasks.run('progress', alpha);
+  const result = await tasks.result(task_id, 2);
+  assert.deepEqual(snapshots, [
+    '正在执行 npm test（另有 1 条运行中） · 已结束 0 条命令 · 已记录 0 个文件',
+    '正在执行 npm test（另有 1 条运行中） · 已结束 0 条命令 · 已记录 2 个文件',
+    '正在执行 git status · 已结束 1 条命令 · 已记录 2 个文件',
+    'Codex 正在处理任务 · 已结束 2 条命令 · 已记录 2 个文件',
+    '已请求停止，正在等待 Codex 执行结束。',
+  ]);
+  assert.equal(result.status, 'cancelled');
+  assert.match(result.progress, /执行已停止/);
+  assert.deepEqual(result.commands, [{ command: powershell, exit_code: 1 }, { command: gitCommand, exit_code: 0 }]);
+});
+
 test('stop waits for the stream and respects the order of terminal events', async (t) => {
   const scenarios = [
     { name: 'failure-before-stop', before: failed('original failure'), status: 'failed', error: 'original failure' },

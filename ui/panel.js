@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.6.0' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.7.0' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -73,10 +73,24 @@ function closeDetail(restore = true) {
     origin.scrollIntoView({ block: 'nearest' });
   }
 }
+const turnSettingKeys = ['model', 'reasoning_effort', 'speed'];
+function turnSettings(prefix) {
+  const settings = {};
+  for (const key of turnSettingKeys) {
+    const value = $(prefix + '-' + key).value.trim();
+    if (value) settings[key] = value;
+  }
+  return settings;
+}
+function resetRunDraft(prefix) {
+  $(prefix === 'compose' ? 'prompt' : 'resume-prompt').value = '';
+  $(prefix + '-options').open = false;
+  for (const key of turnSettingKeys) $(prefix + '-' + key).value = '';
+}
 function closeComposer() {
   target = null;
   $('composer').hidden = true;
-  $('prompt').value = '';
+  resetRunDraft('compose');
 }
 function showTab(tab) {
   $('panel').dataset.tab = tab;
@@ -97,7 +111,7 @@ function chooseProject(id) {
   void refresh();
 }
 function compose(cwd) {
-  if (target !== cwd) $('prompt').value = '';
+  if (target !== cwd) resetRunDraft('compose');
   target = cwd;
   $('compose-title').textContent = '新建任务';
   $('target').textContent = cwd;
@@ -311,6 +325,51 @@ function renderFiles(id, files, empty) {
   for (const file of files) $(id).append(fileLine(file));
   if (!files.length && empty) $(id).append(el('p', empty, 'muted'));
 }
+function taskReference({ task, event_files, fetched_at }) {
+  const clip = (text, limit) => text.length > limit ? text.slice(0, limit - 1) + '…' : text;
+  const branch = task.branch || (task.commit ? 'detached ' + task.commit.slice(0, 8) : '无分支记录');
+  const lines = [
+    'GraviWeave · ' + clip(task.project || task.cwd, 160) + ' · ' + clip(branch, 160),
+    'task_id: ' + task.task_id,
+    '工作目录：' + clip(task.worktree || task.cwd, 260),
+    '状态：' + (task.exit_confirmed ? '已确认退出' : labels[task.status] || task.status),
+  ];
+  if (live(task) && fetched_at) lines.push('详情读取于 ' + stamp(fetched_at));
+  if (task.prompt_preview) lines.push('任务：' + task.prompt_preview);
+  if (task.codex_summary) lines.push('总结：' + clip(task.codex_summary, 1400));
+  if (task.error) lines.push('报错：' + clip(task.error, 800));
+  if (!task.codex_summary && !task.error && task.progress) lines.push(clip(task.progress, 240));
+  function addList(label, items, describe) {
+    const shown = items.slice(0, 6);
+    lines.push(label + '（' + items.length + '）');
+    for (const item of shown) lines.push('  ' + describe(item));
+    if (items.length > shown.length) lines.push('  …另有 ' + (items.length - shown.length) + ' 项');
+  }
+  addList('Codex 记录的文件', event_files, (file) => clip(file.path, 160));
+  addList('已记录命令', task.commands, (cmd) => '退出码 ' + (cmd.exit_code ?? '未核实') + ' · ' + clip(cmd.command, 160));
+  return lines.join('\n');
+}
+async function quoteTask() {
+  const task = detail?.task;
+  const button = $('quote-task'), status = $('quote-status');
+  if (!capabilities?.updateModelContext?.text || !task || selectedTask !== task.task_id || button.disabled) return;
+  button.disabled = true;
+  status.hidden = true;
+  let message = '已引用此任务，可在当前对话继续提问。', failed = false;
+  try {
+    await app.updateModelContext({ content: [{ type: 'text', text: taskReference(detail) }] });
+  } catch (error) {
+    message = '引用失败：' + error.message;
+    failed = true;
+  } finally {
+    button.disabled = false;
+  }
+  if (selectedTask === task.task_id) {
+    status.className = failed ? 'bad' : 'muted';
+    status.textContent = message;
+    status.hidden = false;
+  }
+}
 function renderDetail(data) {
   const { task, current } = data;
   $('detail-message').hidden = true;
@@ -345,6 +404,7 @@ function renderDetail(data) {
   $('task-time').textContent = [task.started_at && '开始 ' + stamp(task.started_at), task.finished_at && '结束 ' + stamp(task.finished_at)].filter(Boolean).join(' · ');
   $('stop-detail').hidden = task.status !== 'running';
   $('check-detail').hidden = !needsCheck(task);
+  $('quote-task').hidden = !capabilities?.updateModelContext?.text;
   $('resume-form').hidden = !canResume(task);
 }
 async function openDetail(id, origin, focusResume = false) {
@@ -356,7 +416,8 @@ async function openDetail(id, origin, focusResume = false) {
   }
   if (changed) {
     selectTask(id);
-    $('resume-prompt').value = '';
+    $('quote-status').hidden = true;
+    resetRunDraft('resume');
     for (const disclosure of $('detail-sections').children) disclosure.open = false;
     detailMessage('正在读取任务详情…', 'muted');
   }
@@ -405,6 +466,7 @@ $('new-task').onclick = () => {
 $('back-detail').onclick = () => closeDetail();
 $('refresh-detail').onclick = () => { if (selectedTask) void openDetail(selectedTask); };
 $('stop-detail').onclick = () => { if (selectedTask) void stopTask(selectedTask); };
+$('quote-task').onclick = quoteTask;
 $('check-detail').onclick = () => {
   if (detail) confirmExit(detail.task.task_id, detail.task.worktree || detail.task.cwd);
 };
@@ -425,13 +487,16 @@ $('unregister').onclick = () => void mutate(async () => {
 $('cancel-compose').onclick = closeComposer;
 function dispatch(cwd, prompt, threadId, onStarted) {
   if (!prompt || !cwd) return;
+  const prefix = threadId ? 'resume' : 'compose';
+  const settings = turnSettings(prefix);
   void mutate(async () => {
-    const args = { cwd, prompt };
+    const args = { cwd, prompt, ...settings };
     if (threadId) args.thread_id = threadId;
     const task = await call('codex_run', args);
     if (task.blocked) { notice(task.error + ' ' + task.task_id, true); return; }
     notice('已派工。');
-    await onStarted(task.task_id);
+    const current = turnSettings(prefix);
+    if (turnSettingKeys.every((key) => current[key] === settings[key])) await onStarted(task.task_id);
   });
 }
 $('composer').onsubmit = (event) => {

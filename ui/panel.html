@@ -33,6 +33,9 @@ button.primary { background: var(--tint); color: var(--accent); border-color: va
 input,textarea { width: 100%; padding: 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); }
 textarea { min-height: 72px; resize: vertical; }
 form, .stack { display: grid; gap: 8px; }
+.turn-settings { display: grid; gap: 6px; padding-top: 6px; }
+.turn-settings label { display: grid; gap: 2px; }
+.turn-settings select { width: 100%; padding: 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
 .layout { display: grid; gap: 20px; align-items: start; }
 aside,.content { min-width: 0; }
 .content { display: grid; gap: 18px; }
@@ -107,7 +110,13 @@ footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
 <div id="worktrees" class="stack"></div>
 <details class="compact-only"><summary>查看完整路径</summary><div id="workspace-paths" class="path"></div></details>
 <div id="confirm" class="panel" hidden><p id="confirm-copy"></p><div class="actions"><button id="confirm-yes">我已确认旧执行退出</button><button id="confirm-no">取消</button></div></div>
-<form id="composer" class="panel" hidden><h3 id="compose-title"></h3><p id="target" class="path"></p><label>任务要求<textarea id="prompt" required></textarea></label><div class="actions"><button id="submit" class="primary">派工</button><button id="cancel-compose" type="button">取消</button></div></form>
+<form id="composer" class="panel" hidden><h3 id="compose-title"></h3><p id="target" class="path"></p><label>任务要求<textarea id="prompt" required></textarea></label>
+<details id="compose-options"><summary>本轮设置</summary><div class="turn-settings">
+<label>模型 ID<input id="compose-model" placeholder="沿用默认" autocomplete="off" spellcheck="false"></label>
+<label>推理强度<input id="compose-reasoning_effort" list="effort-options" placeholder="沿用默认" autocomplete="off" spellcheck="false"></label>
+<label>请求速度<select id="compose-speed"><option value="">沿用默认</option><option value="standard">Standard</option><option value="fast">Fast</option></select></label>
+</div></details>
+<div class="actions"><button id="submit" class="primary">派工</button><button id="cancel-compose" type="button">取消</button></div></form>
 </section>
 <section id="task-section" hidden aria-label="任务"><div class="wide-only"><h2 id="task-title">任务</h2></div><div id="tasks" class="stack"></div></section>
 <section id="detail" class="panel" hidden aria-label="任务详情">
@@ -122,12 +131,20 @@ footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
 <details><summary>命令与退出码 <span id="command-count"></span></summary><div id="commands"></div></details>
 <details><summary>本次派工设置</summary><p id="settings"></p><p id="task-location" class="path"></p><p id="task-time" class="muted"></p></details>
 </div>
-<div class="actions"><button id="stop-detail" type="button" hidden>停止此任务</button><button id="check-detail" type="button" hidden>核对占用</button></div>
-<form id="resume-form" hidden><label>在此会话续做<textarea id="resume-prompt" required placeholder="输入下一步要求"></textarea></label><div class="actions"><button class="primary">续做</button></div></form>
+<div class="actions"><button id="quote-task" type="button" hidden>引用到当前对话</button><button id="stop-detail" type="button" hidden>停止此任务</button><button id="check-detail" type="button" hidden>核对占用</button></div>
+<p id="quote-status" role="status" hidden></p>
+<form id="resume-form" hidden><label>在此会话续做<textarea id="resume-prompt" required placeholder="输入下一步要求"></textarea></label>
+<details id="resume-options"><summary>本轮设置</summary><div class="turn-settings">
+<label>模型 ID<input id="resume-model" placeholder="沿用默认" autocomplete="off" spellcheck="false"></label>
+<label>推理强度<input id="resume-reasoning_effort" list="effort-options" placeholder="沿用默认" autocomplete="off" spellcheck="false"></label>
+<label>请求速度<select id="resume-speed"><option value="">沿用默认</option><option value="standard">Standard</option><option value="fast">Fast</option></select></label>
+</div></details>
+<div class="actions"><button class="primary">续做</button></div></form>
 </div></section>
 </div></div>
 <footer><details><summary>服务信息</summary><p id="connection" class="path"></p></details></footer>
 </main>
+<datalist id="effort-options"><option value="low"></option><option value="medium"></option><option value="high"></option><option value="max"></option></datalist>
 <script type="module">
 /* compiled panel */
 </script>

@@ -83,7 +83,7 @@ export async function* runConfiguredTurn(runtime: CodexRuntime, cwd: string, pro
   const rpc = new AppServer(runtime.executable, cwd, signal);
   try {
     const init = await rpc.request<{ userAgent: string }>('initialize', {
-      clientInfo: { name: 'graviweave', version: '0.6.0' }, capabilities: { experimentalApi: true },
+      clientInfo: { name: 'graviweave', version: '0.7.0' }, capabilities: { experimentalApi: true },
     });
     const version = /\/(\d+)\.(\d+)\./.exec(init.userAgent);
     if (!version || (Number(version[1]) === 0 && Number(version[2]) < 151)) {

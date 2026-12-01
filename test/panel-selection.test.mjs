@@ -29,7 +29,7 @@ class Element {
   }
 }
 
-async function loadPanel(callServerTool, schedule = () => assert.fail('an idle panel must not poll')) {
+async function loadPanel(callServerTool, schedule = () => assert.fail('an idle panel must not poll'), host = {}) {
   const html = readFileSync(new URL('../ui/panel.html', import.meta.url), 'utf8');
   const script = readFileSync(new URL('../ui/panel.js', import.meta.url), 'utf8');
   const document = { visibilityState: 'visible', addEventListener() {} };
@@ -46,6 +46,7 @@ async function loadPanel(callServerTool, schedule = () => assert.fail('an idle p
   const window = { matchMedia: () => ({ matches: true }), addEventListener() {}, scrollY: 0,
     scrollTo(x, y) { this.scrollY = y; } };
   class App {
+    constructor() { Object.assign(this, host); }
     connect() {}
     getHostContext() {}
     getHostCapabilities() { return { serverTools: {} }; }
@@ -59,6 +60,45 @@ function stateOf(tasks) {
     selected_project: 'p', worktrees: [{ branch: 'main', path: '/repo', dirty_files: 0 }], total: tasks.length,
     has_live_tasks: tasks.some((t) => t.status === 'running') };
 }
+test('panel dispatch applies overrides to a single worktree and preserves edits made while submitting', async () => {
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const { byId } = await loadPanel(({ name, arguments: args }) => {
+    if (name === 'panel_state') {
+      const state = stateOf([]);
+      state.worktrees.push({ path: '/beta', branch: 'beta', dirty_files: 0 });
+      return { structuredContent: state };
+    }
+    assert.equal(name, 'codex_run');
+    calls.push({ ...args });
+    return calls.length === 1 ? pending.promise : { structuredContent: { task_id: 'B' } };
+  });
+  const submit = () => byId('composer').onsubmit({ preventDefault() {} });
+  byId('tree-/repo').click();
+  byId('prompt').value = '检查 README';
+  byId('compose-options').open = true;
+  byId('compose-reasoning_effort').value = ' medium ';
+  byId('compose-speed').value = 'standard';
+  submit();
+  byId('compose-speed').value = 'fast';
+  pending.resolve({ structuredContent: { task_id: 'A' } });
+  await setImmediate();
+  assert.equal(byId('composer').hidden, false);
+  assert.equal(byId('compose-speed').value, 'fast');
+  byId('tree-/beta').click();
+  assert.equal(byId('compose-options').open, false);
+  assert.equal(byId('compose-speed').value, '');
+  byId('prompt').value = '检查 beta';
+  byId('compose-model').value = ' ';
+  submit();
+  await setImmediate();
+  assert.deepEqual(calls, [
+    { cwd: '/repo', prompt: '检查 README', reasoning_effort: 'medium', speed: 'standard' },
+    { cwd: '/beta', prompt: '检查 beta' },
+  ]);
+  assert.equal(byId('composer').hidden, true);
+});
+
 test('selecting and closing a task updates the idle list before its detail request settles', async () => {
   const tasks = ['A', 'B'].map((task_id) => ({ task_id, status: 'completed', commands: [] }));
   const detailOf = (task) => ({ structuredContent: { task, current: null, event_files: [] } });
@@ -109,7 +149,7 @@ test('selecting and closing a task updates the idle list before its detail reque
 
 test('polling preserves a focused task and a follow-up draft; resuming uses the original thread and directory', async () => {
   const live = { task_id: 'A', status: 'running', cwd: '/repo', branch: 'main', progress: 'running', commands: [] };
-  const done = { task_id: 'B', status: 'completed', cwd: '/beta/sub', thread_id: 'thread-B', commands: [] };
+  const done = { task_id: 'B', status: 'completed', cwd: '/beta/sub', thread_id: 'thread-B', commands: [], requested_settings: { speed: 'fast' } };
   const tasks = [done, live];
   const calls = [];
   let tick, blocked = true;
@@ -131,6 +171,10 @@ test('polling preserves a focused task and a follow-up draft; resuming uses the 
   byId('task-B').click();
   await setImmediate();
   const input = byId('resume-prompt');
+  assert.equal(byId('resume-speed').value, '');
+  byId('resume-options').open = true;
+  byId('resume-model').value = 'custom-model';
+  byId('resume-speed').value = 'standard';
   input.value = '继续核对'; input.focus();
   live.progress = 'changed again';
   tick();
@@ -140,15 +184,23 @@ test('polling preserves a focused task and a follow-up draft; resuming uses the 
   byId('refresh-detail').click();
   await setImmediate();
   assert.equal(input.value, '继续核对');
+  assert.equal(byId('resume-options').open, true);
+  assert.equal(byId('resume-speed').value, 'standard');
   const submit = () => byId('resume-form').onsubmit({ preventDefault() {} });
   submit();
   await setImmediate();
   assert.match(byId('notice').textContent, /占用中/);
   assert.equal(input.value, '继续核对');
+  assert.equal(byId('resume-model').value, 'custom-model');
+  byId('resume-model').value = '';
+  byId('resume-speed').value = '';
   blocked = false;
   submit();
   await setImmediate();
-  assert.deepEqual(calls, Array(2).fill({ cwd: '/beta/sub', prompt: '继续核对', thread_id: 'thread-B' }));
+  assert.deepEqual(calls, [
+    { cwd: '/beta/sub', prompt: '继续核对', thread_id: 'thread-B', model: 'custom-model', speed: 'standard' },
+    { cwd: '/beta/sub', prompt: '继续核对', thread_id: 'thread-B' },
+  ]);
   assert.equal(byId('task-C').attributes['aria-current'], 'true');
   assert.equal(byId('resume-form').hidden, true);
   assert.equal(byId('back-detail').textContent, '返回任务');
@@ -175,4 +227,77 @@ test('a task ending during the first detail read still shows its final result wh
   assert.equal(byId('stop-detail').hidden, true);
   assert.equal(byId('resume-form').hidden, false);
   assert.equal(reads, 2);
+});
+
+test('the quote action requires support for text context updates', async () => {
+  const task = { task_id: 'A', status: 'completed', commands: [] };
+  for (const capabilities of [{}, { message: { text: {} } }, { updateModelContext: { image: {} } }]) {
+    const { byId } = await loadPanel(({ name }) => ({ structuredContent: name === 'panel_state'
+      ? stateOf([task]) : { task, event_files: [], current: null } }), undefined, {
+      getHostCapabilities: () => ({ serverTools: {}, ...capabilities }),
+      updateModelContext: () => assert.fail('unsupported context update'),
+    });
+    byId('task-A').click();
+    await setImmediate();
+    assert.equal(byId('quote-task').hidden, true);
+    byId('quote-task').click();
+    assert.equal(byId('quote-status').hidden, true);
+  }
+});
+
+test('quoting attaches only the explicitly selected task snapshot and can retry after a host error', async () => {
+  const tasks = ['A', 'B'].map((id) => ({ task_id: id, status: 'completed', project: 'repo',
+    branch: 'branch-' + id, cwd: '/repo/' + id, codex_summary: 'summary-' + id,
+    commands: [{ command: 'npm test', exit_code: 0 }, { command: 'lint', exit_code: null }] }));
+  tasks[1].codex_summary += '长'.repeat(20000);
+  tasks[1].commands = Array.from({ length: 9 }, (_, i) => ({ command: 'check ' + i, exit_code: i }));
+  const updates = [], first = Promise.withResolvers();
+  const { byId } = await loadPanel(({ name, arguments: args }) => {
+    if (name === 'panel_state') return { structuredContent: stateOf(tasks) };
+    assert.equal(name, 'panel_task_detail');
+    return { structuredContent: { task: tasks.find((t) => t.task_id === args.task_id),
+      event_files: [{ path: 'tracked.js' }], current: { files: [{ path: 'unrelated-now.txt' }] } } };
+  }, undefined, {
+    getHostCapabilities: () => ({ serverTools: {}, updateModelContext: { text: {} } }),
+    updateModelContext({ content }) {
+      assert.equal(content.length, 1);
+      assert.equal(content[0].type, 'text');
+      updates.push(content[0].text);
+      if (updates.length === 1) return first.promise;
+      if (updates.length === 2) throw new Error('host rejected');
+      return {};
+    },
+    sendMessage() { assert.fail('quoting must not send a user message'); },
+  });
+  const quote = byId('quote-task'), status = byId('quote-status');
+  byId('task-A').click();
+  await setImmediate();
+  byId('refresh-detail').click();
+  await setImmediate();
+  assert.deepEqual(updates, []);
+  assert.equal(quote.hidden, false);
+  quote.click();
+  quote.click();
+  assert.equal(quote.disabled, true);
+  assert.equal(updates.length, 1);
+  assert.match(updates[0], /repo · branch-A[\s\S]+task_id: A[\s\S]+summary-A/);
+  assert.match(updates[0], /tracked\.js[\s\S]+退出码 0 · npm test[\s\S]+退出码 未核实 · lint/);
+  assert.doesNotMatch(updates[0], /unrelated-now/);
+  byId('task-B').click();
+  await setImmediate();
+  first.resolve({});
+  await setImmediate();
+  assert.equal(status.hidden, true);
+  assert.equal(quote.disabled, false);
+  quote.click();
+  await setImmediate();
+  assert.match(status.textContent, /host rejected/);
+  quote.click();
+  await setImmediate();
+  assert.equal(updates.length, 3);
+  assert.match(updates[2], /task_id: B/);
+  assert.match(updates[2], /已记录命令（9）[\s\S]+另有 3 项/);
+  assert.ok(updates[2].length < 2000);
+  assert.doesNotMatch(updates[2], /summary-A/);
+  assert.match(status.textContent, /已引用/);
 });

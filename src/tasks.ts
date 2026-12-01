@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codexError, getCodexRuntime, runCodex, type CodexRuntime, type RunSettings } from './codex.js';
 import { TaskHistory, type TaskResultFields } from './task-history.js';
@@ -47,6 +47,26 @@ const newestFinishedFirst = (first: Task, second: Task) => (second.finished_orde
 function truncate(text: string, limit: number): string {
   const characters = Array.from(text);
   return characters.length > limit ? characters.slice(0, limit - 1).join('') + '…' : text;
+}
+
+function commandPreview(command: string): string {
+  let line = command.trim().replace(/\s+/g, ' ');
+  // Codex commonly wraps commands in PowerShell -Command or a login shell's -lc.
+  const wrapper = /^(?:"([^"]+)"|'([^']+)'|(\S+))\s+(?:(?:-NoProfile|-NoLogo|-NonInteractive)\s+)*(?:-command|-l?c|\/c)\s+(.+)$/i.exec(line);
+  if (wrapper && /(?:^|[\\/])(?:pwsh|powershell|cmd|bash|sh|zsh)(?:\.exe)?$/i.test(wrapper[1] ?? wrapper[2] ?? wrapper[3])) {
+    line = wrapper[4].replace(/^(["'])(.*)\1$/, '$2');
+  }
+  const head = /^(?:&\s+)?(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))(?:\s+(\w+)(?=[\s;&|]|$))?/.exec(line);
+  if (!head) return '项目命令';
+  const name = win32.basename(head[1] ?? head[2] ?? head[3]);
+  if (!/^[\p{L}\p{N}_.+-]+$/u.test(name)) return '项目命令';
+  // Only well-known subcommands belong in the list preview; arguments stay in the detail view.
+  const tool = /^(?:git|npm|pnpm|yarn|cargo|go|dotnet)(?:\.exe|\.cmd)?$/i.test(name);
+  const subcommand = head[4];
+  if (tool && subcommand && /^(?:build|check|diff|install|lint|log|run|show|status|test)$/i.test(subcommand)) {
+    return name + ' ' + subcommand;
+  }
+  return truncate(name, 56);
 }
 
 export class Tasks {
@@ -344,7 +364,15 @@ export class Tasks {
     let failure: string | undefined;
     let streamError: string | undefined;
     let lastMessage: string | undefined;
-    const commandIds = new Set<string>();
+    const finishedCommands = new Set<string>();
+    const runningCommands = new Map<string, string>();
+    const updateProgress = () => {
+      if (task.status !== 'running') return;
+      const command = runningCommands.values().next().value;
+      const activity = command ? `正在执行 ${command}` : 'Codex 正在处理任务';
+      const others = runningCommands.size > 1 ? `（另有 ${runningCommands.size - 1} 条运行中）` : '';
+      task.progress = `${activity}${others} · 已结束 ${task.commands.length} 条命令 · 已记录 ${task.changed_files.length} 个文件`;
+    };
     try {
       const run = this.deps.runCodex ?? runCodex;
       for await (const event of run(task.runtime, task.cwd, prompt, task.thread_id, signal, task.requested_settings)) {
@@ -376,18 +404,23 @@ export class Tasks {
             if (item.type === 'agent_message' && event.type === 'item.completed') {
               lastMessage = item.text;
             }
-            if (item.type === 'command_execution') {
-              if (task.status === 'running') task.progress = 'Codex 正在执行项目命令。';
-              if (event.type === 'item.completed' && !commandIds.has(item.id)) {
-                commandIds.add(item.id);
+            if (item.type === 'command_execution' && !finishedCommands.has(item.id)) {
+              if (event.type === 'item.completed') {
+                runningCommands.delete(item.id);
+                finishedCommands.add(item.id);
                 task.commands.push({ command: item.command, exit_code: item.exit_code ?? null });
+                updateProgress();
                 this.persist(task, true);
+              } else {
+                runningCommands.set(item.id, commandPreview(item.command));
+                updateProgress();
               }
             }
             if (item.type === 'file_change' && item.status === 'completed' && event.type === 'item.completed') {
               for (const change of item.changes) {
                 if (!task.changed_files.includes(change.path)) task.changed_files.push(change.path);
               }
+              updateProgress();
               this.persist(task, true);
             }
             break;
