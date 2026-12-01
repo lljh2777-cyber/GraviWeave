@@ -91,6 +91,8 @@ function fileUri(root: string, cwd: string, path: string) {
 
 export class Panel {
   private readonly projectsFile: string;
+  private freeWorktreeSlots = 3;
+  private readonly worktreeWaiters: (() => void)[] = [];
   constructor(private readonly tasks: Tasks, private readonly meta: PanelMeta) {
     this.projectsFile = join(meta.dataDirectory, 'projects.json');
   }
@@ -129,6 +131,26 @@ export class Panel {
     return { project_id: id };
   }
 
+  private async worktreeState(commonDir: string, tree: WorktreeInfo): Promise<TreeState> {
+    if (tree.unavailable) return { ...tree, dirty_files: null };
+    // The global page and sidebars share this instance's three Git inspection slots.
+    if (this.freeWorktreeSlots > 0) this.freeWorktreeSlots--;
+    else await new Promise<void>((resolve) => this.worktreeWaiters.push(resolve));
+    try {
+      const roots = await readGitRoots(tree.path);
+      if (!sameDirectory(roots.commonDir, commonDir) || !sameDirectory(roots.worktree, tree.path)) {
+        throw new Error('此路径现已指向其他工作区。');
+      }
+      return { ...tree, dirty_files: (await readWorkingChanges(tree.path)).length };
+    } catch (error) {
+      return { ...tree, unavailable: errorText(error), dirty_files: null };
+    } finally {
+      const next = this.worktreeWaiters.shift();
+      if (next) next();
+      else this.freeWorktreeSlots++;
+    }
+  }
+
   private async worktrees(project: Project): Promise<TreeState[]> {
     if (!project.common_dir) {
       const directory = projectDirectory(project.cwd);
@@ -136,24 +158,9 @@ export class Panel {
       const unavailable = current.worktree ? '此目录现属于 Git 项目，请重新添加该项目。' : null;
       return [{ path: directory, branch: null, commit: null, unavailable, dirty_files: null }];
     }
-    const worktrees = await listWorktrees(project.common_dir);
-    const result: TreeState[] = [];
-    for (const tree of worktrees) {
-      let dirty = null;
-      if (!tree.unavailable) {
-        try {
-          const roots = await readGitRoots(tree.path);
-          if (!sameDirectory(roots.commonDir, project.common_dir) || !sameDirectory(roots.worktree, tree.path)) {
-            throw new Error('此路径现已指向其他工作区。');
-          }
-          dirty = (await readWorkingChanges(tree.path)).length;
-        } catch (error) {
-          tree.unavailable = errorText(error);
-        }
-      }
-      result.push({ ...tree, dirty_files: dirty });
-    }
-    return result;
+    const commonDir = project.common_dir;
+    const worktrees = await listWorktrees(commonDir);
+    return Promise.all(worktrees.map((tree) => this.worktreeState(commonDir, tree)));
   }
 
   async state(options: { projectId?: string; activeOnly?: boolean; limit?: number } = {}) {

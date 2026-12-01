@@ -20,7 +20,7 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.4.0' });
+const server = new McpServer({ name: 'graviweave', version: '0.4.1' });
 const identifier = z.string().trim().min(1);
 
 async function respond(run: () => Record<string, unknown> | Promise<Record<string, unknown>>) {

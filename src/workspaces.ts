@@ -108,13 +108,15 @@ async function readGit(cwd: string, args: string[]) {
 }
 
 export async function readGitRoots(cwd: string) {
-  const [common, top] = await Promise.all([
+  const [common, top] = await Promise.allSettled([
     readGit(cwd, ['rev-parse', '--git-common-dir']),
     readGit(cwd, ['rev-parse', '--show-toplevel']),
   ]);
+  if (common.status === 'rejected') throw common.reason;
+  if (top.status === 'rejected') throw top.reason;
   return {
-    commonDir: projectDirectory(resolve(cwd, common.replace(/\r?\n$/, ''))),
-    worktree: projectDirectory(resolve(cwd, top.replace(/\r?\n$/, ''))),
+    commonDir: projectDirectory(resolve(cwd, common.value.replace(/\r?\n$/, ''))),
+    worktree: projectDirectory(resolve(cwd, top.value.replace(/\r?\n$/, ''))),
   };
 }
 

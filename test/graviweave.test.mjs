@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { channel } from 'node:diagnostics_channel';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Tasks } from '../dist/tasks.js';
-import { inspectWorkspace, projectDirectory } from '../dist/workspaces.js';
+import { Panel } from '../dist/panel.js';
+import { inspectWorkspace, listWorktrees, projectDirectory } from '../dist/workspaces.js';
 
 const trash = fileURLToPath(new URL('../.agent-trash/', import.meta.url));
 mkdirSync(trash, { recursive: true });
@@ -48,6 +50,26 @@ test('an unborn HEAD reports its named branch', () => {
   assert.equal(unbornWorkspace.branch, 'main');
   assert.equal(unbornWorkspace.worktree, repo);
   assert.equal(unbornWorkspace.commit, undefined);
+});
+
+test('simultaneous panel views share three worktree inspections and preserve Git order', async (t) => {
+  const data = mkdtempSync(join(trash, 'panel-poll-'));
+  const panel = new Panel(new Tasks(data), { dataDirectory: data, instanceId: 'test', startedAt: '' });
+  const id = panel.editProject({ action: 'add', cwd: repo }).project_id;
+  const order = (await listWorktrees(inspectWorkspace(repo).commonDir)).map((tree) => tree.path);
+  let active = 0, peak = 0, checked = 0;
+  const events = channel('child_process');
+  const onChild = ({ process: child }) => child.once('spawn', () => {
+    if (child.spawnargs.includes('--git-common-dir')) peak = Math.max(peak, ++active);
+    if (child.spawnargs.includes('status')) child.once('close', () => { active--; checked++; });
+  });
+  events.subscribe(onChild);
+  t.after(() => events.unsubscribe(onChild));
+  const views = await Promise.all([panel.state({ projectId: id }), panel.state({ projectId: id })]);
+  for (const view of views) assert.deepEqual(view.worktrees.map((tree) => tree.path), order);
+  assert.equal(checked, 2 * order.length);
+  assert.equal(peak, 3);
+  assert.equal(active, 0);
 });
 
 test('stop waits for the stream and respects the order of terminal events', async (t) => {

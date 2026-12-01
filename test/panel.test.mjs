@@ -32,7 +32,7 @@ test('panel resource and MCP App tools expose expected metadata and probe state'
     env: stringEnv(),
     stderr: 'pipe',
   });
-  const client = new Client({ name: 'graviweave-panel-test', version: '0.4.0' });
+  const client = new Client({ name: 'graviweave-panel-test', version: '0.4.1' });
 
   try {
     await client.connect(transport);

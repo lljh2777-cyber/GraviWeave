@@ -82,6 +82,7 @@ agy plugin install .
 - **停止与结果来源**：停止会保留已写入的修改。结果区分 Codex 总结与执行事件；文件列表来自 Codex 的文件变更事件，通过 PowerShell 写入的文件可能只出现在命令记录和 Codex 总结里。
 - **重启恢复**：MCP 重启后，遗留的活动任务会显示 `unknown` 并继续占用原执行范围。确认指定旧任务已退出后，在该目录的下一次 `codex_run` 中传入其 `confirm_exited_task_id` 解除占用；其他不重叠目录不受影响。
 - **记录保留**：任务记录保存在 Antigravity 分配的 `${PLUGIN_DATA}/tasks.json`。同一 Git 项目的各 worktree 共用最近结束的 20 条记录；普通目录按规范化后的 `cwd` 各自保留 20 条；`running`、`stopping` 和未确认退出的 `unknown` 另外保留。超过上限的记录无法再查询或经由 GraviWeave 续接，但 Codex 本机保存的会话和项目文件仍可本地查看。
+  - 单条任务详情的 UTF-8 JSON 超过 64 KiB 时，总结、完整错误、命令和文件事件保存在同级的 `task-results/` 目录。备份任务历史时，请一起复制 `tasks.json` 和 `task-results/`（如有）。旧记录可直接读取，下次保存时也会按大小分开存放。
 
 ## 配合 GraviWeave 初始化业务项目
 

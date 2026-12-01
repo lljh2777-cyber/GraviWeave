@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codexError, getCodexRuntime, runCodex, type CodexRuntime } from './codex.js';
+import { TaskHistory, type TaskResultFields } from './task-history.js';
 import { inspectWorkspace, overlaps, pathKey, projectDirectory, sameDirectory, type Workspace } from './workspaces.js';
 
 type Status = 'running' | 'completed' | 'failed' | 'stopping' | 'cancelled' | 'unknown';
 
-type Task = {
+type Task = TaskResultFields & {
   task_id: string;
   thread_id?: string;
   thread_verified?: boolean;
@@ -22,12 +22,11 @@ type Task = {
   runtime: CodexRuntime;
   status: Status;
   progress: string;
-  codex_summary?: string;
   error?: string;
-  full_error?: string;
-  changed_files: string[];
-  commands: { command: string; exit_code: number | null }[];
+  detail_slot?: number;
 };
+
+type RunningTask = Task & Required<Pick<TaskResultFields, 'commands' | 'changed_files'>>;
 
 type TaskDependencies = {
   getCodexRuntime?: typeof getCodexRuntime;
@@ -50,21 +49,14 @@ function truncate(text: string, limit: number): string {
 }
 
 export class Tasks {
-  private readonly file: string;
+  private readonly history: TaskHistory<Task>;
   private records: Task[];
   private finishedOrder = 0;
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
   constructor(directory: string, private readonly deps: TaskDependencies = {}) {
-    mkdirSync(directory, { recursive: true });
-    this.file = join(directory, 'tasks.json');
-    try {
-      this.records = JSON.parse(readFileSync(this.file, 'utf8')) as Task[];
-      if (!Array.isArray(this.records)) throw new Error('任务记录必须是 JSON 数组。');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      this.records = [];
-    }
+    this.history = new TaskHistory(directory);
+    this.records = this.history.read();
     let interrupted = false;
     for (const task of this.records) {
       this.finishedOrder = Math.max(this.finishedOrder, task.finished_order ?? 0);
@@ -112,7 +104,7 @@ export class Tasks {
     }
 
     const runtime = (this.deps.getCodexRuntime ?? getCodexRuntime)();
-    const task: Task = {
+    const task: RunningTask = {
       task_id: randomUUID(),
       cwd: directory,
       prompt_preview: truncate(prompt.trim().replace(/\s+/g, ' '), 80),
@@ -246,10 +238,11 @@ export class Tasks {
 
   panelDetail(taskId: string) {
     const task = this.find(taskId);
+    const result = this.history.details(task);
     return {
-      ...this.summary(task), runtime: task.runtime, notice: task.notice, codex_summary: task.codex_summary,
-      error: task.full_error ?? task.error, prompt_preview: task.prompt_preview, changed_files: task.changed_files ?? [],
-      commands: task.commands ?? [], common_dir: task.workspace?.commonDir ?? null, legacy: !task.workspace,
+      ...this.summary(task), runtime: task.runtime, notice: task.notice, codex_summary: result.codex_summary,
+      error: result.full_error ?? task.error, prompt_preview: task.prompt_preview, changed_files: result.changed_files ?? [],
+      commands: result.commands ?? [], common_dir: task.workspace?.commonDir ?? null, legacy: !task.workspace,
     };
   }
 
@@ -296,8 +289,8 @@ export class Tasks {
   }
 
   private view(task: Task) {
-    const { runtime, codex_summary, notice, changed_files, commands } = task;
-    const result = { ...this.summary(task), runtime, codex_summary: codex_summary?.slice(0, 6000), notice };
+    const { codex_summary, changed_files, commands } = this.history.details(task);
+    const result = { ...this.summary(task), runtime: task.runtime, codex_summary: codex_summary?.slice(0, 6000), notice: task.notice };
     return isActive(task.status) ? result : {
       ...result, changed_files, commands: commands?.map((item) => ({ ...item, command: item.command.slice(0, 500) })),
     };
@@ -321,16 +314,14 @@ export class Tasks {
     return records.filter((task) => isPending(task) || retained.has(task));
   }
 
-  private save(snapshot = this.retainedRecords(this.records)) {
-    const pending = `${this.file}.pending`;
-    writeFileSync(pending, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
-    renameSync(pending, this.file);
+  private save(snapshot = this.retainedRecords(this.records), changedResult?: Task) {
+    this.history.write(snapshot, changedResult);
     this.records = snapshot;
   }
 
-  private persist(task: Task) {
+  private persist(task: Task, resultChanged = false) {
     try {
-      this.save();
+      this.save(undefined, resultChanged ? task : undefined);
     } catch (error) {
       const message = codexError(error instanceof Error ? error.message : String(error));
       console.error(`GraviWeave 无法保存任务 ${task.task_id}：${message}`);
@@ -338,7 +329,7 @@ export class Tasks {
     }
   }
 
-  private async execute(task: Task, prompt: string, signal: AbortSignal) {
+  private async execute(task: RunningTask, prompt: string, signal: AbortSignal) {
     let completed = false;
     let failure: string | undefined;
     let streamError: string | undefined;
@@ -380,14 +371,14 @@ export class Tasks {
               if (event.type === 'item.completed' && !commandIds.has(item.id)) {
                 commandIds.add(item.id);
                 task.commands.push({ command: item.command, exit_code: item.exit_code ?? null });
-                this.persist(task);
+                this.persist(task, true);
               }
             }
             if (item.type === 'file_change' && item.status === 'completed' && event.type === 'item.completed') {
               for (const change of item.changes) {
                 if (!task.changed_files.includes(change.path)) task.changed_files.push(change.path);
               }
-              this.persist(task);
+              this.persist(task, true);
             }
             break;
           }
@@ -414,7 +405,7 @@ export class Tasks {
     }
     task.finished_at = new Date().toISOString();
     task.finished_order = ++this.finishedOrder;
-    const storageError = this.persist(task);
+    const storageError = this.persist(task, true);
     if (storageError) {
       task.error = task.error ? `${task.error}\n${storageError}` : storageError;
       if (task.full_error) task.full_error += '\n' + storageError;

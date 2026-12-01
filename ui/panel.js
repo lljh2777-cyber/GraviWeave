@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.4.0' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.4.1' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -46,9 +46,15 @@ function tag(task) {
   const tone = live(task) ? 'live' : task.exit_confirmed ? '' : ({ unknown: 'warn', failed: 'bad', completed: 'ok' }[task.status] || '');
   return el('span', text, 'tag ' + tone);
 }
-function closeDetail() {
-  selectedTask = null;
+function selectTask(id) {
+  if (id === selectedTask) return;
+  if (selectedTask) $('task-' + selectedTask)?.setAttribute('aria-current', 'false');
+  selectedTask = id;
+  if (id) $('task-' + id)?.setAttribute('aria-current', 'true');
   detail = null;
+}
+function closeDetail() {
+  selectTask(null);
   detailGeneration++;
   $('detail').hidden = true;
 }
@@ -137,6 +143,7 @@ function renderTasks() {
   for (const task of snapshot.tasks) {
     const row = el('article', undefined, 'item');
     const action = button('', () => void openDetail(task.task_id), 'task');
+    action.id = 'task-' + task.task_id;
     action.setAttribute('aria-current', String(task.task_id === selectedTask));
     const heading = el('div', undefined, 'row');
     heading.append(tag(task), el('strong', task.prompt_preview || task.progress));
@@ -211,13 +218,20 @@ function fileLine(item) {
   line.append(item.uri && inConversation ? button(label, () => void openFile(item.uri)) : el('code', label));
   return line;
 }
+function detailHeader() {
+  const bar = el('div', undefined, 'bar');
+  bar.append(el('h2', '任务详情'), button('关闭详情', closeDetail));
+  return bar;
+}
+function detailMessage(text, className) {
+  const view = $('detail');
+  view.replaceChildren(detailHeader(), el('p', text, className));
+  view.hidden = false;
+}
 function renderDetail(data) {
   const { task, current } = data;
   const view = $('detail');
-  view.replaceChildren();
-  const bar = el('div', undefined, 'bar');
-  bar.append(el('h2', '任务详情'), button('关闭详情', closeDetail));
-  view.append(bar, tag(task), el('strong', task.prompt_preview || task.progress), el('p', task.task_id + ' · ' + task.cwd, 'path'));
+  view.replaceChildren(detailHeader(), tag(task), el('strong', task.prompt_preview || task.progress), el('p', task.task_id + ' · ' + task.cwd, 'path'));
   const result = section('Codex 总结与状态');
   const progress = el('pre', task.codex_summary || task.progress);
   progress.id = 'detail-progress';
@@ -246,7 +260,10 @@ function renderDetail(data) {
   view.hidden = false;
 }
 async function openDetail(id, scroll = true) {
-  selectedTask = id;
+  if (id !== selectedTask) {
+    selectTask(id);
+    detailMessage('正在读取任务详情…', 'muted');
+  }
   const generation = ++detailGeneration;
   try {
     if (detailRequest) await detailRequest.catch(() => {});
@@ -259,7 +276,11 @@ async function openDetail(id, scroll = true) {
     detail = data;
     renderDetail(data);
     if (scroll) $('detail').scrollIntoView({ block: 'start' });
-  } catch (error) { if (generation === detailGeneration) notice(error.message, true); }
+  } catch (error) {
+    if (generation !== detailGeneration) return;
+    if (detail) notice(error.message, true);
+    else detailMessage(error.message, 'bad');
+  }
 }
 $('refresh').onclick = () => { void refresh(); };
 $('add').onclick = () => { $('registration').hidden = false; $('directory').focus(); };
