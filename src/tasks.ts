@@ -258,8 +258,13 @@ export class Tasks {
     return this.view(task);
   }
 
-  close() {
-    for (const taskId of this.active.keys()) this.stop(taskId);
+  async close() {
+    const pending: Promise<void>[] = [];
+    for (const [taskId, { done }] of this.active) {
+      this.stop(taskId);
+      pending.push(done);
+    }
+    await Promise.allSettled(pending);
   }
 
   private find(taskId: string): Task {

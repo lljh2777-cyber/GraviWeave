@@ -104,6 +104,30 @@ test('stop waits for the stream and respects the order of terminal events', asyn
   }
 });
 
+test('closing the task store waits until every stopped stream has saved its terminal result', async () => {
+  const gates = { alpha: Promise.withResolvers(), beta: Promise.withResolvers() };
+  const { tasks, read } = startStore('drain-writers', {
+    async *runCodex(_runtime, _cwd, prompt) {
+      await gates[prompt].promise;
+    },
+  });
+  const a = tasks.run('alpha', alpha), b = tasks.run('beta', beta);
+  let drained = false;
+  const closing = tasks.close().then(() => { drained = true; });
+  try {
+    assert.deepEqual(read().map((row) => row.status), ['stopping', 'stopping']);
+    gates.alpha.resolve();
+    assert.equal((await tasks.result(a.task_id, 2)).status, 'cancelled');
+    assert.equal(drained, false);
+  } finally {
+    gates.alpha.resolve();
+    gates.beta.resolve();
+    await closing;
+  }
+  assert.equal((await tasks.result(b.task_id, 0)).status, 'cancelled');
+  assert.ok(read().every((row) => row.status === 'cancelled' && row.finished_at));
+});
+
 test('twenty finished tasks are shared by worktrees and counted separately for ordinary directories', async () => {
   const alphaWorkspace = inspectWorkspace(alpha);
   const betaWorkspace = inspectWorkspace(beta);

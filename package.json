@@ -1,6 +1,6 @@
 {
   "name": "graviweave",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,6 +13,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@openai/codex-sdk": "0.172.0",
+    "fs-native-extensions": "1.5.5",
     "zod": "^4.0.0"
   },
   "devDependencies": {

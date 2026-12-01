@@ -1,17 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { isAbsolute } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { codexError } from './codex.js';
 import { Panel, PANEL_MIME_TYPE, PANEL_RESOURCE_URI, readPanelHtml } from './panel.js';
 import { Tasks } from './tasks.js';
+import { acquireWriterLock } from './writer-lock.js';
 
-const dataDirectory = process.env.PLUGIN_DATA;
-if (!dataDirectory || !isAbsolute(dataDirectory)) {
-  throw new Error('PLUGIN_DATA 必须指向可写的数据目录（绝对路径）。');
-}
-
+const writer = await acquireWriterLock(process.env.PLUGIN_DATA);
+// Recovery can write immediately, and task streams can write until process shutdown.
+process.once('exit', writer.release);
+const dataDirectory = writer.directory;
 const tasks = new Tasks(dataDirectory);
 const panelMeta = {
   instanceId: randomUUID().slice(0, 8),
@@ -20,11 +19,13 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.4.1' });
+const server = new McpServer({ name: 'graviweave', version: '0.4.2' });
 const identifier = z.string().trim().min(1);
+let closing = false;
 
 async function respond(run: () => Record<string, unknown> | Promise<Record<string, unknown>>) {
   try {
+    if (closing) throw new Error('GraviWeave 服务正在关闭。');
     const result = await run();
     return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
   } catch (error) {
@@ -133,5 +134,21 @@ server.registerTool('panel_confirm_exit', {
   _meta: appOnly,
 }, ({ task_id, cwd }) => respond(() => tasks.confirmExited(task_id, cwd)));
 
-process.stdin.once('end', () => tasks.close());
-await server.connect(new StdioServerTransport());
+const disconnected = new Promise<void>((resolve) => {
+  function shutdown() {
+    closing = true;
+    resolve();
+  }
+  process.stdin.once('end', shutdown);
+  process.stdin.once('close', shutdown);
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+  server.server.onclose = shutdown;
+});
+try {
+  await server.connect(new StdioServerTransport());
+  await disconnected;
+} finally {
+  closing = true;
+  try { await server.close(); } finally { await tasks.close(); }
+}
