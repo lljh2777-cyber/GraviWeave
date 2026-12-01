@@ -1,8 +1,10 @@
 import { AppServer, type RpcMessage } from './app-server.js';
 import type { CodexRuntime, RunEvent, RunSettings } from './codex.js';
+import { sameDirectory } from './workspaces.js';
 
 type Session = {
   thread: { id: string };
+  cwd: string;
   model: string;
   modelProvider: string;
   reasoningEffort?: string | null;
@@ -81,22 +83,27 @@ export async function* runConfiguredTurn(runtime: CodexRuntime, cwd: string, pro
   const rpc = new AppServer(runtime.executable, cwd, signal);
   try {
     const init = await rpc.request<{ userAgent: string }>('initialize', {
-      clientInfo: { name: 'graviweave', version: '0.5.0' }, capabilities: { experimentalApi: true },
+      clientInfo: { name: 'graviweave', version: '0.5.1' }, capabilities: { experimentalApi: true },
     });
     const version = /\/(\d+)\.(\d+)\./.exec(init.userAgent);
     if (!version || (Number(version[1]) === 0 && Number(version[2]) < 151)) {
       throw new UnsupportedAppServer('按次选择 Codex 设置需要支持单轮速度档位的 Codex CLI 0.151.0 或更高版本。');
     }
     rpc.notify('initialized');
-    const options = { cwd, sandbox: 'workspace-write', approvalPolicy: 'never' };
-    const resumed = threadId ? await rpc.request<Session>('thread/resume', { ...options, threadId, excludeTurns: true }) : undefined;
+    const options = { sandbox: 'workspace-write', approvalPolicy: 'never' };
+    const resumed = threadId ? await rpc.request<Session>('thread/resume', { ...options, cwd, threadId, excludeTurns: true }) : undefined;
     if (resumed && resumed.thread.id !== threadId) throw new Error('Codex 返回的会话 ID 与请求续做的会话不一致。');
     // A resumed thread can carry old overrides. Resolve the current defaults in
     // its workspace/provider without sending a prompt or persisting a new thread.
+    // The process already runs in cwd. Explicit thread/start.cwd can grant
+    // persistent project trust when the workspace is writable.
     const defaults = await rpc.request<Session>('thread/start', {
       ...options, model: runtime.model ?? undefined, modelProvider: resumed?.modelProvider, ephemeral: !!resumed,
       threadSource: 'exec', allowProviderModelFallback: settings.model ? false : undefined,
     });
+    if (!sameDirectory(defaults.cwd, cwd) || (resumed && !sameDirectory(resumed.cwd, cwd))) {
+      throw new Error('Codex 返回的工作目录与派工目录不一致。');
+    }
     const needsModel = settings.model || settings.reasoning_effort || settings.speed === 'fast' ||
       (threadId && (defaults.reasoningEffort == null || defaults.serviceTier == null));
     const model = needsModel ? await findModel(rpc, defaults.modelProvider, settings.model ?? defaults.model) : undefined;

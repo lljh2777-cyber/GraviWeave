@@ -10,9 +10,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   switch (method) {
     case 'initialize': reply({ userAgent: 'codex/0.172.0' }); break;
     case 'thread/start':
+      assert.equal(params.cwd, undefined);
       assert.equal(params.approvalPolicy, 'never');
       assert.equal(params.sandbox, 'workspace-write');
-      reply({ thread: { id: threadId }, model: params.model, modelProvider: 'fixture', reasoningEffort: 'low' });
+      reply({ thread: { id: threadId }, cwd: process.cwd(), model: params.model, modelProvider: 'fixture', reasoningEffort: 'low' });
       break;
     case 'model/list':
       reply(params.cursor ? { data: [{ id: 'plugin-model', model: 'plugin-model', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }],

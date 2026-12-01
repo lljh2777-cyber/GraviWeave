@@ -98,6 +98,7 @@ test('MCP dispatches isolate the actual Codex requests across worktrees and resu
   const initial = [
     'model_catalog_json = ' + JSON.stringify(catalogPath),
     'model_provider = "fixture"', 'model = "gpt-6.2-astra"', 'model_reasoning_effort = "max"', 'service_tier = "priority"',
+    'sandbox_mode = "workspace-write"', ...(process.platform === 'win32' ? ['[windows]', 'sandbox = "elevated"'] : []),
     '[model_providers.fixture]', 'name = "Local test"', 'base_url = "http://127.0.0.1:' + server.address().port + '/v1"',
     'wire_api = "responses"', 'supports_websockets = false', 'request_max_retries = 0', 'stream_max_retries = 0', '',
   ].join('\n');
