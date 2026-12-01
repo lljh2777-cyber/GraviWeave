@@ -1,44 +1,135 @@
 # GraviWeave
 
-在 Antigravity 对话中派工给本机 Codex，查询结果、续做或停止。
+GraviWeave 是一个 Antigravity 插件，由 **1 份 Skill + 1 个本地 stdio MCP 服务**组成，用于在 Antigravity 对话中把开发任务异步派工给本机 Codex，并支持多 Git worktree 并行执行、任务列表找回、同会话续做和随时停止。
 
-## 本地安装
+## 项目说明
 
-准备 Node.js 22 或以上、已登录的本机 Codex 和支持插件的 Antigravity App。默认从 `PATH` 查找 `node`、`git` 和本机 Codex。Windows 使用 `codex.exe`。找不到 Git 时，工具会提示并按普通目录执行。
+- **协作分工**：Antigravity（Gemini）负责理解需求、拆解任务和汇总结果；本机 Codex 负责改代码和跑检查；插件负责异步转交、目录防冲突和轻量任务记录。
+- **权限与数据**：沿用本机 Codex 登录，任务以 `workspace-write` 沙箱和非交互审批模式执行，不引入额外云服务或遥测。Git 暂存、提交和合并由用户手动完成。
+- **暴露的 4 个 MCP 工具**：
 
-在插件目录运行以下命令，然后在 Antigravity 启用 GraviWeave：
+| 工具 | 用途 |
+| --- | --- |
+| `codex_run` | 在指定绝对目录异步派工给本机 Codex；传入 `thread_id` 时继续原会话；目录被占用时返回 `blocked: true` 与占用任务 ID |
+| `codex_result` | 按 `task_id` 查询状态和结果（支持最多等待 20 秒）；终态返回文件变更、命令退出码和 Codex 总结 |
+| `codex_list` | 列出当前 MCP 实例保留的任务摘要（含 `prompt_preview` 与时间戳），支持按项目目录过滤或只看待处理任务 |
+| `codex_stop` | 请求停止指定任务；需用 `codex_result` 确认实际终态，已写入的修改保留 |
+
+## 安装
+
+### 前置环境
+
+- Node.js 22 或以上
+- 已完成本机登录的 Codex（Windows 使用 `codex.exe`）
+- 支持插件的 Antigravity App
+- 建议安装 Git（默认从 `PATH` 查找 `node`、`git` 和 Codex；找不到 Git 时会提示并按普通目录执行）
+
+### 方式一：复制提示词让 AI 帮你安装
+
+把下面这段提示词直接发给 Antigravity 或其他本地编码助手：
+
+```markdown
+请帮我在本机安装 Antigravity 插件 GraviWeave（仓库：https://github.com/lljh2777-cyber/GraviWeave.git）。按以下步骤执行：
+
+1. 检查环境：确认 `node -v` >= 22、`git --version`，以及 `PATH` 中可找到本机 Codex（Windows 为 `codex.exe`，其他平台为 `codex`）。如有缺失或未满足要求，直接告诉我具体缺什么并停下来。
+2. 确认安装源码存放目录（如我未指定，先问我放在哪里，或征得同意后克隆到合适目录），执行 `git clone https://github.com/lljh2777-cyber/GraviWeave.git`。
+3. 进入插件目录，运行：
+   - `npm install --omit=optional`
+   - `npm run build`
+4. 安装插件到 Antigravity：
+   - 如果本机有 `agy` 命令，在插件目录运行 `agy plugin install .`。
+   - 如果没有 `agy` 命令，手动将 `plugin.json`、`mcp_config.json`、`package.json`、`README.md`、`skills/`、`dist/` 和 `node_modules/` 复制到 `~/.gemini/config/plugins/graviweave/`。
+5. 如果需要指定 Codex 绝对路径或固定模型，先询问我，再按需在 `mcp_config.json` 的 `mcpServers.codex.env` 下配置 `GRAVIWEAVE_CODEX_PATH` 或 `GRAVIWEAVE_MODEL`。
+6. 安装完成后，汇报实际安装路径、Node 与 Codex 检查结果，并提醒我在 Antigravity 中启用 GraviWeave（手动安装需重启 Antigravity）。
+```
+
+### 方式二：手动安装
+
+克隆仓库后，在插件目录运行以下命令，然后在 Antigravity 中启用 GraviWeave：
 
 ```powershell
+git clone https://github.com/lljh2777-cyber/GraviWeave.git
+Set-Location .\GraviWeave
 npm install --omit=optional
 npm run build
 agy plugin install .
 ```
 
-也可以手动安装到 `~/.gemini/config/plugins/graviweave/`。复制 `plugin.json`、`mcp_config.json`、`package.json`、`README.md`、`skills/`、`dist/` 和 `node_modules/`，然后重新打开 Antigravity。
+也可以手动安装到 `~/.gemini/config/plugins/graviweave/`：复制 `plugin.json`、`mcp_config.json`、`package.json`、`README.md`、`skills/`、`dist/` 和 `node_modules/`，然后重新打开 Antigravity。
 
-需要指定 Codex 或模型时，在 `mcp_config.json` 的 `mcpServers.codex.env` 下设置 `GRAVIWEAVE_CODEX_PATH`（可执行文件绝对路径）或 `GRAVIWEAVE_MODEL`（模型名）。缺省模型由本机 Codex 选择。任务以 `workspace-write` 和非交互审批模式执行，沿用本机的 Codex 登录。
+需要指定 Codex 或模型时，在 `mcp_config.json` 的 `mcpServers.codex.env` 下设置 `GRAVIWEAVE_CODEX_PATH`（可执行文件绝对路径）或 `GRAVIWEAVE_MODEL`（模型名）。未设置模型时沿用本机 Codex 默认选择。
 
 ## 使用
 
 在 Antigravity 对话中输入 `/graviweave`，然后说“让 Codex 修复当前项目的 CSV 导出乱码。运行相关测试，必要检查通过后就结束。”完成后可以说“继续，给文件名加上日期”，或在执行中说“停一下”。
 
-用 Git 手动创建 worktree，派工时分别指定目录。同一个 MCP 实例可以同时运行不同 worktree 的任务，每个 worktree 一次执行一项。普通目录或 worktree 的执行范围重叠时，后一个任务会收到占用它的任务 ID。暂存、提交和合并仍由用户执行。
+- **多 worktree 并行**：用 Git 手动创建 worktree，派工时分别指定目录。同一个 MCP 实例可同时运行不同 worktree 的任务，每个 worktree 一次执行一项。普通目录或 worktree 的执行范围重叠时，后一个任务会收到占用它的任务 ID。
+- **查询与续做**：每次执行用 `task_id` 查询或停止。续做用 `thread_id`，执行目录沿用会话原 `cwd`。Git 会话须匹配原项目、worktree 和分支；detached HEAD 须仍指向原提交；历史会话按原 `cwd` 校验并提示缺少原分支记录。
+- **任务列表**：用 `codex_list` 查当前 MCP 实例可见的任务（包括其他对话留下的记录）。传入 Git 目录会查询同项目各个 worktree，并列出路径与所查 worktree 重叠的旧记录；传入普通目录按重叠范围查询；省略 `cwd` 查询该实例的全部项目。
+  - `prompt_preview` 来自本次派工或续做的指令，单行合并空白后最多 80 字符（含省略号）。
+  - 待处理任务排在最前，已结束任务按结束顺序倒序排列。默认返回 10 条，`limit` 可设 `1–50`；开启 `active_only` 且省略 `limit` 时返回全部待处理任务；`total` 为截断前的匹配数。时间戳为 UTC。
+- **停止与结果来源**：停止会保留已写入的修改。结果区分 Codex 总结与执行事件；文件列表来自 Codex 的文件变更事件，通过 PowerShell 写入的文件可能只出现在命令记录和 Codex 总结里。
+- **重启恢复**：MCP 重启后，遗留的活动任务会显示 `unknown` 并继续占用原执行范围。确认指定旧任务已退出后，在该目录的下一次 `codex_run` 中传入其 `confirm_exited_task_id` 解除占用；其他不重叠目录不受影响。
+- **记录保留**：任务记录保存在 Antigravity 分配的 `${PLUGIN_DATA}/tasks.json`。同一 Git 项目的各 worktree 共用最近结束的 20 条记录；普通目录按规范化后的 `cwd` 各自保留 20 条；`running`、`stopping` 和未确认退出的 `unknown` 另外保留。超过上限的记录无法再查询或经由 GraviWeave 续接，但 Codex 本机保存的会话和项目文件仍可本地查看。
 
-每次执行用 `task_id` 查询或停止。续做用 `thread_id`，执行目录沿用会话原 `cwd`。Git 会话须匹配原项目、worktree 和分支。detached HEAD 须仍指向原提交。历史会话按原 `cwd` 校验，并提示缺少原分支记录。
+## 配合 GraviWeave 初始化业务项目
 
-用 `codex_list` 查当前 MCP 实例可见的任务，包括其他对话留下的记录。传入 Git 目录会查询同项目各个 worktree，并列出路径与所查 worktree 重叠的旧记录。传入普通目录会按重叠范围查询。省略 `cwd` 可查询该实例的所有项目。
+### 给人看的简要说明
 
-列表中的 `prompt_preview` 来自本次派工指令，续做时取本次续做的要求。任务记录只保存这段单行预览，连续空白合并为空格，最多 80 个字符（含省略号）。升级前的任务没有此字段，仍可按目录和任务 ID 找回。
+#### 核心原则
+1. **先简单建库，需要并行再加 worktree**：新项目先按习惯建一个常规 Git 仓库并做一次初始提交，确认有两项以上并行工作时再建 worktree。
+2. **worktree 必须放在主仓库外面**：GraviWeave 按目录是否重叠判断占用，不能放进主仓库的 `.worktrees\`，否则主仓库与内部 worktree 会互相阻塞。
+3. **每个 worktree 自包含**：Codex 在 `workspace-write` 沙箱内运行，构建产物、缓存和临时目录（如 `.agent-trash/`）保持在各自工作目录内，不要写向 `../` 外部路径。
 
-待处理任务排在最前，已结束任务按结束顺序排列。列表默认返回 10 条，`limit` 可以指定 1 到 50 条。开启 `active_only` 并省略 `limit` 时返回全部待处理任务。`total` 是截断前的匹配数。开始和结束时间采用 UTC，旧记录及人工确认退出的旧任务可能缺少时间戳。用 `codex_result` 查看完整结果。
+#### 推荐摆放（以 `ReportTool` 为例）
 
-停止会保留已写入的修改。结果区分 Codex 总结和执行事件。文件列表来自 Codex 的文件变更事件，通过 PowerShell 写入的文件可能只出现在命令记录和 Codex 总结里。
+```text
+E:\Projects\
+├─ ReportTool\                  # 主仓库，Antigravity 默认打开这里
+│  ├─ AGENTS.md                 # 项目规则、最小检查命令、结束条件（随初始提交入库）
+│  ├─ .gitignore                # 忽略构建产物、.agent-trash/ 等
+│  └─ ...                       # 源码、测试与文档
+└─ ReportTool-worktrees\        # 需要并行时再建，与主仓库平级
+   ├─ fix-csv\                  # 分支 fix/csv-encoding
+   └─ export-date\              # 分支 feat/export-date
+```
 
-MCP 重启后，遗留的活动任务会显示 `unknown`，并继续占用自己的执行范围。确认指定旧任务已退出后，在该目录的下一次 `codex_run` 中传入它的 `confirm_exited_task_id`。服务会保存这次确认，其他工作目录可以继续使用。
+#### 第一天要做的事
+- 完成 `git init` 后，写一份简短的 `AGENTS.md` 并随初始提交入库，写明：运行环境、实际构建/测试命令、改动某类功能需要跑的最小检查、做到哪里结束，以及**提交和合并由人手动完成**。之后拉出的所有 worktree 都会自动继承这份约定。
+- 业务仓库里无需另建任务台账，任务 ID、会话 ID 和派工预览由 GraviWeave 维护。
 
-任务记录位于 Antigravity 分配的 `${PLUGIN_DATA}/tasks.json`。同一 Git 项目的各个 worktree 共用最近结束的 20 条记录。普通目录按规范化后的 `cwd` 各自保留 20 条。正在运行、正在停止和未确认退出的 `unknown` 另外保留。旧记录缺少结束顺序时，沿用原保存顺序。缺少 Git 项目标识的旧记录按原 `cwd` 计入。
+#### 日常并行操作
+1. **按需拉分支目录**（PowerShell，在主仓库已有初始提交后）：
+   ```powershell
+   Set-Location 'E:\Projects\ReportTool'
+   git worktree add -b fix/csv-encoding '..\ReportTool-worktrees\fix-csv' main
+   git worktree add -b feat/export-date '..\ReportTool-worktrees\export-date' main
+   ```
+2. **派工指具体目录，查询指主仓库**：派工时把 `cwd` 指向具体 worktree（如 `E:\Projects\ReportTool-worktrees\fix-csv`），同一分支的后续修改直接复用原 worktree；要找回多条分支上的任务时，对主仓库调用 `codex_list` 即可。
+3. **避免冲突**：并行任务尽量错开不同模块；Codex 写入期间不在 Antigravity 中修改同一批文件；暂存、提交和合并由人手动完成。
 
-超过上限的任务无法再查询。某个会话的最后一条有效记录被裁剪后，GraviWeave 无法续接该会话。Codex 自己保存的会话和项目文件仍可从本机查看。
+### 给 AI 看的初始化与协作提示词
+
+可直接用于项目初始化指令、Antigravity 规则，或按需精简后写入业务项目的 `AGENTS.md`：
+
+```markdown
+本项目配合 GraviWeave（Antigravity + 本机 Codex）开发，初始化和日常协作遵守以下约定：
+
+1. 目录与 Git 布局
+- 新项目先初始化为常规 Git 仓库并建立初始提交；不提前创建空 worktree。
+- 需要并行开发时，在主仓库同级创建 `<项目名>-worktrees\<任务目录>` 存放 Git worktree，禁止把 worktree 建在主仓库内部（避免目录重叠导致 GraviWeave 阻塞）。
+- 构建产物、缓存和临时目录（如 `.agent-trash/`）必须留在当前工作目录内部并加入 `.gitignore`，不要向工作目录外的相对路径写入文件。
+
+2. 项目内约定（AGENTS.md）
+- 仓库根目录维护一份简短的 `AGENTS.md` 并随 Git 提交，内容限定为：运行环境、构建与最小测试命令、按改动范围对应的必要检查、完成标准，以及“暂存、提交、合并和清理 worktree 由用户手动完成”。
+- 不在业务仓库中另建任务台账文件；任务状态、会话 ID 与派工预览统一通过 GraviWeave 管理。
+
+3. 派工与查询规则
+- 派工时 `cwd` 必须指向具体工作目录（主仓库或某个 worktree 根目录），不传外层收纳目录。
+- 同一分支的后续修改优先复用原 worktree 和原 `thread_id`；并行派工时尽量拆分到不同模块以减少合并冲突。
+- 查询全项目所有分支的任务时，对主仓库目录调用 `codex_list`。
+- Codex 正在某个工作目录写入期间，不要同时修改该目录下的文件。
+```
 
 ## 验收
 
