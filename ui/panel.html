@@ -24,10 +24,10 @@ header { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bott
 h1,h2,h3,p { margin: 0; }
 h1 { font-size: 21px; letter-spacing: -.025em; }
 h2 { font-size: 16px; } h3 { font-size: 14px; }
-button,input,textarea { font: inherit; color: inherit; }
+button,input,textarea,select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 5px 10px; }
 button:hover { background: var(--muted-surface); }
-button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(button,summary,input,textarea,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { opacity: .48; cursor: default; }
 button.primary { background: var(--tint); color: var(--accent); border-color: var(--accent); font-weight: 600; }
 input,textarea { width: 100%; padding: 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); }
@@ -55,33 +55,76 @@ pre { margin: 4px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anyw
 #projects { max-height: 180px; overflow: auto; }
 #registration,#composer,#confirm { margin-top: 8px; }
 #detail { display: grid; gap: 12px; }
+#detail-body,#detail-sections { display: grid; gap: 8px; }
+#detail-sections > details { padding-block: 8px; border-top: 1px solid var(--line); }
+#detail-sections summary span { color: var(--muted); font-size: 12px; margin-inline-start: 4px; }
+#detail-progress { font: inherit; }
+#resume-form { padding-top: 8px; border-top: 1px solid var(--line); }
+.compact-only { display: none; }
+.group-title { margin-top: 8px; color: var(--muted); font-size: 13px; }
 .file-row button { text-align: left; padding: 2px 6px; overflow-wrap: anywhere; }
 .item { border-top: 1px solid var(--line); padding-top: 8px; overflow-wrap: anywhere; }
 details summary { cursor: pointer; }
 footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
 @media (min-width:640px) { .layout { grid-template-columns: minmax(155px,24%) minmax(0,1fr); } #projects { max-height: none; } }
+@media (width < 640px) {
+  .compact-only { display: block; }
+  .wide-only, #panel[data-tab="tasks"] #workspace-section, #panel[data-tab="worktrees"] #task-section,
+  #panel[data-tab="worktrees"] #new-task, #panel.reading :is(header,aside,#view-nav,#workspace-section,#task-section,footer) { display: none; }
+  .layout { display: block; }
+  .content { gap: 8px; }
+  header { flex-wrap: nowrap; margin-bottom: 8px; padding-bottom: 8px; }
+  #project-select { min-width: 0; max-width: 100%; flex: 1; padding: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
+  #view-nav { display: flex; gap: 12px; border-bottom: 1px solid var(--line); }
+  #view-nav button { border: 0; border-radius: 0; border-bottom: 2px solid transparent; padding: 6px 2px; }
+  #view-nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  #tasks { gap: 0; }
+  .task-row { padding: 0; }
+  .task { border: 0; border-radius: 0; padding: 8px 2px; background: transparent; }
+  .task .row { flex-wrap: nowrap; justify-content: space-between; }
+  .task .tag { flex: none; }
+  .task strong { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .group-title + .task-row { border-top: 0; }
+  #detail { padding: 0; border: 0; }
+}
 </style>
 </head>
 <body>
-<main>
-<header><h1>GraviWeave</h1><button id="refresh" type="button">刷新</button></header>
+<main id="panel" data-tab="tasks">
+<header><h1 class="wide-only">GraviWeave</h1><select id="project-select" class="compact-only" aria-label="切换项目"></select><button id="refresh" type="button">刷新</button><button id="new-task" class="primary compact-only" type="button" hidden>新任务</button></header>
 <p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
 <div class="layout">
 <aside aria-label="项目">
-<div class="bar"><h2>项目</h2><button id="add" type="button">添加项目</button></div>
+<div class="wide-only"><div class="bar"><h2>项目</h2><button id="add" type="button">添加项目</button></div>
+<div id="projects" class="stack"></div></div>
 <form id="registration" hidden><label>项目绝对路径<input id="directory" required autocomplete="off" spellcheck="false"></label><div class="actions"><button class="primary">登记</button><button id="cancel-registration" type="button">取消</button></div></form>
-<div id="projects" class="stack"></div>
 </aside>
 <div class="content">
+<nav id="view-nav" class="compact-only" aria-label="项目视图" hidden><button id="show-tasks" aria-pressed="true" aria-controls="task-section">任务</button><button id="show-worktrees" aria-pressed="false" aria-controls="workspace-section">工作目录</button></nav>
 <section id="workspace-section" hidden>
 <div class="bar"><h2 id="project-title">工作目录</h2><button id="unregister" type="button" hidden>移除登记</button></div>
-<p id="project-path" class="path"></p><p id="workspace-warning" class="warn"></p>
+<p id="project-path" class="wide-only path"></p><p id="workspace-warning" class="warn"></p>
 <div id="worktrees" class="stack"></div>
+<details class="compact-only"><summary>查看完整路径</summary><div id="workspace-paths" class="path"></div></details>
 <div id="confirm" class="panel" hidden><p id="confirm-copy"></p><div class="actions"><button id="confirm-yes">我已确认旧执行退出</button><button id="confirm-no">取消</button></div></div>
 <form id="composer" class="panel" hidden><h3 id="compose-title"></h3><p id="target" class="path"></p><label>任务要求<textarea id="prompt" required></textarea></label><div class="actions"><button id="submit" class="primary">派工</button><button id="cancel-compose" type="button">取消</button></div></form>
 </section>
-<section id="task-section" hidden><div class="bar"><h2 id="task-title">任务</h2></div><div id="tasks" class="stack"></div></section>
-<section id="detail" class="panel" hidden aria-label="任务详情"></section>
+<section id="task-section" hidden aria-label="任务"><div class="wide-only"><h2 id="task-title">任务</h2></div><div id="tasks" class="stack"></div></section>
+<section id="detail" class="panel" hidden aria-label="任务详情">
+<div class="bar"><button id="back-detail" type="button">返回任务</button><button id="refresh-detail" type="button">刷新详情</button></div>
+<p id="detail-message" role="status" hidden></p>
+<div id="detail-body" hidden>
+<h2 id="detail-title"></h2><div id="detail-meta" class="row"></div>
+<section><h3 id="result-title">Codex 总结</h3><pre id="detail-progress"></pre><pre id="detail-warning" class="warn" hidden></pre></section>
+<div id="detail-sections">
+<details><summary>本次记录的文件 <span id="event-count"></span></summary><div id="event-files"></div></details>
+<details><summary>当前 Git 未提交改动 <span id="git-count"></span></summary><p id="git-location" class="path"></p><p id="git-warning" class="warn"></p><div id="git-files"></div></details>
+<details><summary>命令与退出码 <span id="command-count"></span></summary><div id="commands"></div></details>
+<details><summary>本次派工设置</summary><p id="settings"></p><p id="task-location" class="path"></p><p id="task-time" class="muted"></p></details>
+</div>
+<div class="actions"><button id="stop-detail" type="button" hidden>停止此任务</button><button id="check-detail" type="button" hidden>核对占用</button></div>
+<form id="resume-form" hidden><label>在此会话续做<textarea id="resume-prompt" required placeholder="输入下一步要求"></textarea></label><div class="actions"><button class="primary">续做</button></div></form>
+</div></section>
 </div></div>
 <footer><details><summary>服务信息</summary><p id="connection" class="path"></p></details></footer>
 </main>

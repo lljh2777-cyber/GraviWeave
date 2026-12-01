@@ -19,7 +19,7 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.5.1' });
+const server = new McpServer({ name: 'graviweave', version: '0.6.0' });
 const identifier = z.string().trim().min(1);
 let closing = false;
 

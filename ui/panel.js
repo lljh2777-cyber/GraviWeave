@@ -1,11 +1,15 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.5.1' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.6.0' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
+const needsCheck = (task) => task.status === 'unknown' && !task.exit_confirmed;
+const canResume = (task) => !live(task) && !needsCheck(task) && !!task.thread_id;
+const compact = window.matchMedia('(width < 640px)');
 const stamp = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 let snapshot, selectedProject, selectedTask, detail, detailRequest, target, confirmation, timer, request, capabilities;
 let again = false, mutating = false, detailGeneration = 0;
+let returnId, returnScroll = 0;
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -53,30 +57,50 @@ function selectTask(id) {
   if (id) $('task-' + id)?.setAttribute('aria-current', 'true');
   detail = null;
 }
-function closeDetail() {
+function closeDetail(restore = true) {
+  if (!selectedTask) return;
   selectTask(null);
   detailGeneration++;
   $('detail').hidden = true;
+  $('panel').classList.remove('reading');
+  if (restore) {
+    const fromTree = returnId.startsWith('tree-');
+    showTab(fromTree ? 'worktrees' : 'tasks');
+    const visibleId = compact.matches ? returnId.replace(/^action-/, 'task-') : returnId;
+    const origin = $(visibleId) || (compact.matches ? $(fromTree ? 'show-worktrees' : 'show-tasks') : $('refresh'));
+    window.scrollTo(0, returnScroll);
+    origin.focus({ preventScroll: true });
+    origin.scrollIntoView({ block: 'nearest' });
+  }
 }
 function closeComposer() {
   target = null;
   $('composer').hidden = true;
   $('prompt').value = '';
 }
-function chooseProject(id) {
-  if (id === selectedProject) return;
+function showTab(tab) {
+  $('panel').dataset.tab = tab;
+  $('show-tasks').setAttribute('aria-pressed', String(tab === 'tasks'));
+  $('show-worktrees').setAttribute('aria-pressed', String(tab === 'worktrees'));
+}
+function resetProject(id) {
   selectedProject = id;
   closeComposer();
-  closeDetail();
+  closeDetail(false);
   cancelConfirm();
+  showTab('tasks');
+  $('workspace-section').hidden = $('task-section').hidden = $('new-task').hidden = true;
+}
+function chooseProject(id) {
+  if (id === selectedProject) return;
+  resetProject(id);
   void refresh();
 }
-function compose(cwd, threadId) {
-  if (!target || target.cwd !== cwd || target.threadId !== threadId) $('prompt').value = '';
-  target = { cwd, threadId };
-  $('compose-title').textContent = threadId ? '在此会话续做' : '新建任务';
+function compose(cwd) {
+  if (target !== cwd) $('prompt').value = '';
+  target = cwd;
+  $('compose-title').textContent = '新建任务';
   $('target').textContent = cwd;
-  $('submit').textContent = threadId ? '续做' : '派工';
   $('composer').hidden = false;
   $('composer').scrollIntoView({ block: 'nearest' });
   $('prompt').focus();
@@ -86,6 +110,8 @@ function cancelConfirm() {
   $('confirm').hidden = true;
 }
 function confirmExit(taskId, cwd) {
+  closeDetail(false);
+  showTab('worktrees');
   confirmation = { task_id: taskId, cwd };
   $('confirm-copy').textContent = '核对旧任务 ' + taskId + ' 已在 ' + cwd + ' 退出后，可解除其占用。';
   $('confirm').hidden = false;
@@ -94,68 +120,118 @@ function confirmExit(taskId, cwd) {
 function renderProjects() {
   const list = $('projects');
   list.replaceChildren();
+  const picker = $('project-select');
+  picker.replaceChildren();
+  if (!snapshot.projects.length) {
+    const empty = el('option', '暂无项目');
+    empty.value = ''; empty.disabled = true;
+    picker.append(empty);
+  }
   for (const project of snapshot.projects) {
     const node = button('', () => chooseProject(project.id), 'project');
+    node.id = 'project-' + project.id;
     node.setAttribute('aria-current', String(project.id === selectedProject));
     node.append(el('strong', project.name), el('span', project.cwd, 'path'),
       el('small', '运行中 ' + project.live + ' · 待核对 ' + project.unknown));
     list.append(node);
+    const duplicate = snapshot.projects.some((other) => other.id !== project.id && other.name === project.name);
+    const caption = [project.name, duplicate && project.cwd, project.live && ('运行中 ' + project.live),
+      project.unknown && ('待核对 ' + project.unknown)].filter(Boolean).join(' · ');
+    const option = el('option', caption);
+    option.value = project.id;
+    option.title = project.cwd;
+    picker.append(option);
   }
+  const add = el('option', '＋ 添加项目…');
+  add.value = 'add';
+  picker.append(add);
+  picker.value = selectedProject || '';
   if (!snapshot.projects.length) list.append(el('p', '暂无项目。可添加本机目录，或从已有对话派工。', 'muted'));
 }
 function renderWorktrees() {
   const project = snapshot.projects.find((item) => item.id === selectedProject);
-  $('workspace-section').hidden = !project;
-  $('task-section').hidden = !project;
+  $('view-nav').hidden = $('workspace-section').hidden = $('task-section').hidden = $('new-task').hidden = !project;
   if (!project) return;
   $('project-title').textContent = project.name;
   $('project-path').textContent = project.cwd;
+  $('show-worktrees').textContent = '工作目录（' + snapshot.worktrees.length + '）';
   $('unregister').hidden = !project.registered;
   $('workspace-warning').textContent = snapshot.warning || '';
   const items = $('worktrees');
   items.replaceChildren();
+  const paths = $('workspace-paths');
+  paths.replaceChildren(el('p', '项目 · ' + project.cwd));
   for (const tree of snapshot.worktrees) {
     const row = el('div', undefined, 'item');
     const bar = el('div', undefined, 'bar');
     const attributes = el('div', undefined, 'row');
-    const location = tree.branch || (tree.commit ? 'detached ' + tree.commit.slice(0, 8) : '普通目录');
+    const location = tree.branch || (tree.commit ? 'detached ' + tree.commit.slice(0, 8) : tree.path.split(/[\\/]/).pop() || tree.path);
     attributes.append(el('strong', location));
-    if (tree.dirty_files !== null) attributes.append(el('small', tree.dirty_files + ' 个未提交文件'));
     const busy = tree.occupied_by;
+    let action;
     if (busy) {
       attributes.append(tag(busy));
-      if (busy.status === 'unknown') bar.append(button('核对退出', () => confirmExit(busy.task_id, tree.path)));
-      else bar.append(button('查看占用任务', () => void openDetail(busy.task_id)));
+      if (needsCheck(busy)) action = button('核对占用', () => confirmExit(busy.task_id, tree.path));
+      else action = button('查看任务', (event) => void openDetail(busy.task_id, event.currentTarget));
     } else if (!tree.unavailable) {
       attributes.append(el('small', '空闲'));
-      bar.append(button('派工', () => compose(tree.path), 'primary'));
+      action = button('派工', () => compose(tree.path), 'primary');
     }
-    bar.prepend(attributes);
-    row.append(bar, el('p', tree.path, 'path'));
+    bar.append(attributes);
+    if (action) {
+      action.id = 'tree-' + tree.path;
+      bar.append(action);
+    }
+    row.append(bar);
+    if (tree.dirty_files != null) row.append(el('small', tree.dirty_files ? tree.dirty_files + ' 个未提交文件' : '工作目录干净'));
+    row.append(el('p', tree.path, 'wide-only path'));
+    paths.append(el('p', location + ' · ' + tree.path));
     if (tree.unavailable) row.append(el('p', tree.unavailable, 'warn'));
     items.append(row);
   }
+}
+function taskMeta(task) {
+  const directory = task.worktree || task.cwd || '';
+  const branch = task.branch || (task.commit ? 'detached ' + task.commit.slice(0, 8) : directory.split(/[\\/]/).filter(Boolean).pop());
+  const duration = elapsed(task);
+  return [branch, duration && (live(task) ? '已用 ' : '用时 ') + duration].filter(Boolean).join(' · ');
 }
 function renderTasks() {
   $('task-title').textContent = '任务（' + snapshot.total + '）';
   const list = $('tasks');
   list.replaceChildren();
-  for (const task of snapshot.tasks) {
-    const row = el('article', undefined, 'item');
-    const action = button('', () => void openDetail(task.task_id), 'task');
-    action.id = 'task-' + task.task_id;
-    action.setAttribute('aria-current', String(task.task_id === selectedTask));
-    const heading = el('div', undefined, 'row');
-    heading.append(tag(task), el('strong', task.prompt_preview || task.progress));
-    action.append(heading, el('span', [task.branch, task.worktree || task.cwd].filter(Boolean).join(' · '), 'path'),
-      el('small', [stamp(task.started_at), task.finished_at && '结束 ' + stamp(task.finished_at), elapsed(task)].filter(Boolean).join(' · ')));
-    if (live(task) && task.prompt_preview && task.progress) action.append(el('small', task.progress));
-    row.append(action);
-    if (task.status === 'running') row.append(button('停止', () => stopTask(task.task_id)));
-    if (!live(task) && task.thread_id) row.append(button('续做', () => compose(task.cwd, task.thread_id)));
-    list.append(row);
+  const groups = { '进行中': [], '待核对': [], '最近结束': [] };
+  for (const task of snapshot.tasks) groups[live(task) ? '进行中' : needsCheck(task) ? '待核对' : '最近结束'].push(task);
+  for (const [name, tasks] of Object.entries(groups)) {
+    if (!tasks.length) continue;
+    list.append(el('h3', name, 'group-title'));
+    for (const task of tasks) list.append(taskRow(task));
   }
   if (!snapshot.tasks.length) list.append(el('p', '该项目暂无任务。', 'muted'));
+}
+function taskRow(task) {
+  const row = el('article', undefined, 'item task-row');
+  const action = button('', (event) => void openDetail(task.task_id, event.currentTarget), 'task');
+  action.id = 'task-' + task.task_id;
+  action.setAttribute('aria-current', String(task.task_id === selectedTask));
+  const heading = el('div', undefined, 'row');
+  heading.append(el('strong', task.prompt_preview || task.progress), tag(task));
+  const meta = el('small', taskMeta(task));
+  meta.id = 'meta-' + task.task_id;
+  action.append(heading, meta);
+  action.append(el('small', [task.worktree || task.cwd, task.started_at && stamp(task.started_at),
+    task.finished_at && '结束 ' + stamp(task.finished_at)].filter(Boolean).join(' · '), 'wide-only'));
+  if (live(task) && task.prompt_preview && task.progress) action.append(el('small', task.progress));
+  row.append(action);
+  let quick;
+  if (needsCheck(task)) quick = button('核对占用', () => confirmExit(task.task_id, task.worktree || task.cwd));
+  else if (task.status === 'running') quick = button('停止', () => stopTask(task.task_id), 'wide-only');
+  else if (canResume(task)) quick = button('续做', (event) => void openDetail(task.task_id, event.currentTarget, true), 'wide-only');
+  if (quick) {
+    quick.id = 'action-' + task.task_id;
+    row.append(quick);
+  }
+  return row;
 }
 function schedule() {
   clearTimeout(timer);
@@ -171,17 +247,28 @@ async function refresh() {
       const id = selectedProject;
       const next = await call('panel_state', id ? { project_id: id } : {});
       if (selectedProject !== id) { again = true; continue; }
-      if (id && id !== next.selected_project) { closeDetail(); closeComposer(); cancelConfirm(); }
+      if (id && id !== next.selected_project) resetProject(next.selected_project);
+      const previous = snapshot;
+      const projectChanged = !previous || next.selected_project !== previous.selected_project;
+      const focused = document.activeElement;
       snapshot = next;
       selectedProject = next.selected_project;
-      renderProjects();
+      if (projectChanged || JSON.stringify(previous.projects) !== JSON.stringify(next.projects)) renderProjects();
       renderWorktrees();
-      renderTasks();
+      if (projectChanged || JSON.stringify(previous.tasks) !== JSON.stringify(next.tasks)) renderTasks();
+      else for (const task of next.tasks.filter(live)) $('meta-' + task.task_id).textContent = taskMeta(task);
+      if (focused?.id && !focused.isConnected) {
+        const replacement = $(focused.id) || $(focused.id.replace(/^action-/, 'task-'));
+        replacement?.focus({ preventScroll: true });
+      }
       $('connection').textContent = 'PID ' + next.pid + ' · ' + next.instance_id + ' · ' + stamp(next.fetched_at);
       const selectedRow = selectedTask && next.tasks.find((item) => item.task_id === selectedTask);
       if (selectedRow && detail && detail.task.task_id === selectedTask) {
-        if (selectedRow.status !== detail.task.status) void openDetail(selectedTask, false);
-        else if (live(selectedRow)) $('detail-progress').textContent = selectedRow.progress;
+        if (selectedRow.status !== detail.task.status || selectedRow.exit_confirmed !== detail.task.exit_confirmed) void openDetail(selectedTask);
+        else if (live(selectedRow)) {
+          $('detail-progress').textContent = selectedRow.progress;
+          $('detail-elapsed').textContent = taskMeta(selectedRow);
+        }
       }
     } while (again);
   })().catch((error) => notice(error.message, true)).finally(() => { request = null; schedule(); });
@@ -199,11 +286,6 @@ function stopTask(taskId) {
     notice((labels[item.status] || item.status) + ' · ' + taskId);
   });
 }
-function section(title) {
-  const s = el('section');
-  s.append(el('h3', title));
-  return s;
-}
 async function openFile(uri) {
   try {
     const result = await app.request({ method: 'com.google.antigravity/toggle-aux-pane', params: { tabType: 'fileView', uri } }, McpUiOpenLinkResultSchema);
@@ -218,63 +300,77 @@ function fileLine(item) {
   line.append(item.uri && inConversation ? button(label, () => void openFile(item.uri)) : el('code', label));
   return line;
 }
-function detailHeader() {
-  const bar = el('div', undefined, 'bar');
-  bar.append(el('h2', '任务详情'), button('关闭详情', closeDetail));
-  return bar;
-}
 function detailMessage(text, className) {
-  const view = $('detail');
-  view.replaceChildren(detailHeader(), el('p', text, className));
-  view.hidden = false;
+  $('detail-body').hidden = true;
+  $('detail-message').textContent = text;
+  $('detail-message').className = className;
+  $('detail-message').hidden = false;
+}
+function renderFiles(id, files, empty) {
+  $(id).replaceChildren();
+  for (const file of files) $(id).append(fileLine(file));
+  if (!files.length && empty) $(id).append(el('p', empty, 'muted'));
 }
 function renderDetail(data) {
   const { task, current } = data;
-  const view = $('detail');
-  view.replaceChildren(detailHeader(), tag(task), el('strong', task.prompt_preview || task.progress), el('p', task.task_id + ' · ' + task.cwd, 'path'));
+  $('detail-message').hidden = true;
+  $('detail-body').hidden = false;
+  $('detail-title').textContent = task.prompt_preview || task.progress;
+  const meta = el('small', taskMeta(task));
+  meta.id = 'detail-elapsed';
+  $('detail-meta').replaceChildren(tag(task), meta);
+  $('result-title').textContent = task.error ? '执行报错' : live(task) ? '当前进度' : 'Codex 总结与状态';
+  $('detail-progress').textContent = task.error || task.codex_summary || task.progress;
+  $('detail-warning').textContent = [task.error && task.codex_summary, task.warning].filter(Boolean).join('\n');
+  $('detail-warning').hidden = !$('detail-warning').textContent;
+  $('event-count').textContent = String(data.event_files.length);
+  renderFiles('event-files', data.event_files, '暂无文件事件。');
+  $('git-count').textContent = current ? current.files.length + ' · 读取于 ' + stamp(data.fetched_at) : '不可用';
+  $('git-location').textContent = current ? [current.branch || 'detached HEAD', current.worktree].join(' · ') : '';
+  $('git-warning').textContent = data.warning || '';
+  renderFiles('git-files', current?.files || [], current ? '工作目录干净。' : '');
+  $('command-count').textContent = String(task.commands.length);
+  $('commands').replaceChildren();
+  for (const cmd of task.commands) {
+    $('commands').append(el('pre', (cmd.exit_code == null ? '退出码未核实' : '退出码 ' + cmd.exit_code) + '  ' + cmd.command,
+      cmd.exit_code != null && cmd.exit_code !== 0 ? 'bad' : ''));
+  }
+  if (!task.commands.length) $('commands').append(el('p', '暂无已记录命令。', 'muted'));
   const settings = task.requested_settings;
   const speed = { fast: 'Fast', standard: 'Standard' };
-  const request = section('本次派工设置');
-  request.append(el('p', settings
+  $('settings').textContent = settings
     ? '模型：' + (settings.model ?? '沿用默认') + ' · 推理强度：' + (settings.reasoning_effort ?? '沿用默认') + ' · 请求速度：' + (speed[settings.speed] ?? '沿用默认')
-    : '此历史任务未记录派工设置。'));
-  view.append(request);
-  const result = section('Codex 总结与状态');
-  const progress = el('pre', task.codex_summary || task.progress);
-  progress.id = 'detail-progress';
-  result.append(progress);
-  if (task.error || task.warning) result.append(el('pre', [task.error, task.warning].filter(Boolean).join('\n'), 'warn'));
-  view.append(result);
-  const events = section('Codex 文件事件');
-  for (const f of data.event_files) events.append(fileLine(f));
-  if (!data.event_files.length) events.append(el('p', '暂无文件事件。', 'muted'));
-  const git = section('当前 Git 未提交改动');
-  if (current) {
-    git.append(el('p', [current.branch || 'detached HEAD', current.worktree, stamp(data.fetched_at)].join(' · '), 'path'));
-    if (data.warning) git.append(el('p', data.warning, 'muted'));
-    for (const f of current.files) git.append(fileLine(f));
-    if (!current.files.length) git.append(el('p', '工作目录干净。', 'muted'));
-  } else git.append(el('p', data.warning || 'Git 状态不可用。', 'muted'));
-  const commands = section('命令与退出码');
-  for (const cmd of task.commands) commands.append(el('pre', (cmd.exit_code == null ? '退出码未核实' : '退出码 ' + cmd.exit_code) + '  ' + cmd.command));
-  if (!task.commands.length) commands.append(el('p', '暂无已记录命令。', 'muted'));
-  view.append(events, git, commands);
-  const actions = el('div', undefined, 'actions');
-  if (task.status === 'running') actions.append(button('停止此任务', () => stopTask(task.task_id)));
-  if (!live(task) && task.thread_id) actions.append(button('在此会话续做', () => compose(task.cwd, task.thread_id)));
-  actions.append(button('刷新详情', () => void openDetail(task.task_id, false)));
-  view.append(actions);
-  view.hidden = false;
+    : '此历史任务未记录派工设置。';
+  $('task-location').textContent = [task.cwd, task.worktree && task.worktree !== task.cwd && '工作树 ' + task.worktree, task.task_id].filter(Boolean).join(' · ');
+  $('task-time').textContent = [task.started_at && '开始 ' + stamp(task.started_at), task.finished_at && '结束 ' + stamp(task.finished_at)].filter(Boolean).join(' · ');
+  $('stop-detail').hidden = task.status !== 'running';
+  $('check-detail').hidden = !needsCheck(task);
+  $('resume-form').hidden = !canResume(task);
 }
-async function openDetail(id, scroll = true) {
-  if (id !== selectedTask) {
+async function openDetail(id, origin, focusResume = false) {
+  const changed = id !== selectedTask;
+  if (origin || !selectedTask) {
+    returnId = origin?.id || 'task-' + id;
+    returnScroll = window.scrollY;
+    $('back-detail').textContent = returnId.startsWith('tree-') ? '返回工作目录' : '返回任务';
+  }
+  if (changed) {
     selectTask(id);
+    $('resume-prompt').value = '';
+    for (const disclosure of $('detail-sections').children) disclosure.open = false;
     detailMessage('正在读取任务详情…', 'muted');
+  }
+  $('detail').hidden = false;
+  $('panel').classList.add('reading');
+  if (origin || changed) {
+    $('back-detail').focus({ preventScroll: true });
+    $('detail').scrollIntoView({ block: 'start' });
   }
   const generation = ++detailGeneration;
   try {
     if (detailRequest) await detailRequest.catch(() => {});
     if (generation !== detailGeneration) return;
+    const stateAtRequest = snapshot;
     const pending = call('panel_task_detail', { task_id: id });
     detailRequest = pending;
     let data;
@@ -282,7 +378,9 @@ async function openDetail(id, scroll = true) {
     if (generation !== detailGeneration || selectedTask !== id) return;
     detail = data;
     renderDetail(data);
-    if (scroll) $('detail').scrollIntoView({ block: 'start' });
+    const row = snapshot !== stateAtRequest && snapshot?.tasks.find((task) => task.task_id === id);
+    if (row && live(data.task) && !live(row)) return openDetail(id, undefined, focusResume);
+    if (focusResume && canResume(data.task)) $('resume-prompt').focus();
   } catch (error) {
     if (generation !== detailGeneration) return;
     if (detail) notice(error.message, true);
@@ -290,14 +388,32 @@ async function openDetail(id, scroll = true) {
   }
 }
 $('refresh').onclick = () => { void refresh(); };
-$('add').onclick = () => { $('registration').hidden = false; $('directory').focus(); };
+function addProject() { $('registration').hidden = false; $('directory').focus(); }
+$('add').onclick = addProject;
+$('project-select').onchange = (event) => {
+  if (event.target.value === 'add') {
+    event.target.value = selectedProject || '';
+    addProject();
+  } else chooseProject(event.target.value);
+};
+$('show-tasks').onclick = () => showTab('tasks');
+$('show-worktrees').onclick = () => showTab('worktrees');
+$('new-task').onclick = () => {
+  showTab('worktrees');
+  $('show-worktrees').focus();
+};
+$('back-detail').onclick = () => closeDetail();
+$('refresh-detail').onclick = () => { if (selectedTask) void openDetail(selectedTask); };
+$('stop-detail').onclick = () => { if (selectedTask) void stopTask(selectedTask); };
+$('check-detail').onclick = () => {
+  if (detail) confirmExit(detail.task.task_id, detail.task.worktree || detail.task.cwd);
+};
 $('cancel-registration').onclick = () => { $('registration').hidden = true; };
 $('registration').onsubmit = (event) => {
   event.preventDefault();
   void mutate(async () => {
     const result = await call('panel_projects', { action: 'add', cwd: $('directory').value.trim() });
-    selectedProject = result.project_id;
-    closeDetail(); closeComposer(); cancelConfirm();
+    resetProject(result.project_id);
     $('directory').value = ''; $('registration').hidden = true;
     notice('项目已登记。');
   });
@@ -307,18 +423,33 @@ $('unregister').onclick = () => void mutate(async () => {
   notice('已移除手动登记。有任务历史的项目仍会列出。');
 });
 $('cancel-compose').onclick = closeComposer;
-$('composer').onsubmit = (event) => {
-  event.preventDefault();
-  const prompt = $('prompt').value.trim();
-  if (!prompt || !target) return;
-  const dispatch = target;
+function dispatch(cwd, prompt, threadId, onStarted) {
+  if (!prompt || !cwd) return;
   void mutate(async () => {
-    const args = { cwd: dispatch.cwd, prompt };
-    if (dispatch.threadId) args.thread_id = dispatch.threadId;
+    const args = { cwd, prompt };
+    if (threadId) args.thread_id = threadId;
     const task = await call('codex_run', args);
     if (task.blocked) { notice(task.error + ' ' + task.task_id, true); return; }
-    if (dispatch === target) closeComposer();
-    notice('已派工 · ' + task.task_id);
+    notice('已派工。');
+    await onStarted(task.task_id);
+  });
+}
+$('composer').onsubmit = (event) => {
+  event.preventDefault();
+  const cwd = target, prompt = $('prompt').value.trim();
+  dispatch(cwd, prompt, null, () => {
+    if (target !== cwd || $('prompt').value.trim() !== prompt) return;
+    closeComposer();
+    showTab('tasks');
+    if (compact.matches) $('show-tasks').focus();
+  });
+};
+$('resume-form').onsubmit = (event) => {
+  event.preventDefault();
+  const task = detail?.task, prompt = $('resume-prompt').value.trim();
+  if (!task || !canResume(task)) return;
+  dispatch(task.cwd, prompt, task.thread_id, (id) => {
+    if (selectedTask === task.task_id && $('resume-prompt').value.trim() === prompt) return openDetail(id);
   });
 };
 $('confirm-no').onclick = cancelConfirm;
