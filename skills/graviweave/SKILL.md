@@ -1,0 +1,14 @@
+---
+name: graviweave
+description: 在用户要求用本机 Codex 执行开发任务、查找任务、查询结果、续做或停止时使用。通过 GraviWeave 的四个 MCP 工具操作。
+---
+
+# GraviWeave
+
+Antigravity 中的 MCP 服务器名是 `graviweave_codex`。优先使用直接注册的 `mcp_graviweave_codex_codex_run`、`mcp_graviweave_codex_codex_result`、`mcp_graviweave_codex_codex_list`、`mcp_graviweave_codex_codex_stop`。如果工具按需加载，使用内置的 `call_mcp_tool`，将 `ServerName` 设为 `graviweave_codex`，`ToolName` 设为下文对应的短工具名，并传入 `Arguments`。工具参数以 Antigravity 提供的 MCP 工具定义为准。
+
+1. 用户要 Codex 动手时，用 `codex_run` 派工。用户明确指定的执行目录要直接填入 `cwd`，即使它是 Antigravity 当前项目的子目录。用户未指定执行目录时，使用当前项目的绝对目录。派工指令首句写明本次的具体目标，续做时也写清本次要做的事。随后简述范围、必要检查和结束条件，只带相关文件和约束。修改完成且必要检查通过后返回结果，无新问题就结束检查。首次派工时从 `runtime` 和 `cwd` 告诉用户实际 Codex 路径、项目目录和模型。`model` 为 `null` 时说明沿用本机默认模型。
+2. 在当前对话为每项任务记下 `task_id`、`thread_id`、`project`、`branch`、`worktree` 和实际 `cwd`。不同 worktree 可以直接各派一项。收到 `blocked: true` 时，返回的任务 ID 是占用该目录的任务。用 `codex_result` 按任务 ID 查询。查多项时用 `wait_seconds: 0` 获取即时状态，或用短等待交替查询。用户要等某一项结束时，可对该项等待最多 20 秒。若 `unknown` 任务仍占用目录，先让用户确认指定旧任务已退出。只有确认后才在下一次 `codex_run` 提供该任务的 `confirm_exited_task_id`。其他 worktree 可继续派工。
+3. 当前对话缺少任务 ID 或用户想找回其他对话里的任务时，用 `codex_list` 查当前实例保留的记录。知道执行目录时传 `cwd`。Git 查询会列出同项目各 worktree。用 `prompt_preview` 向用户展示每项任务的目标，结合 `worktree`、`cwd` 和 `task_id` 定位。旧记录可能没有预览。要看正在运行、停止或待确认退出的任务时，传 `active_only: true`，省略 `limit` 可查全。文件变更、命令退出码和 Codex 总结用 `codex_result` 读取。
+4. 完成后用四项说明结果。**做了什么**用一句话概括，并注明是 Codex 总结。**改了哪里**列出 `changed_files` 中可取得的文件。**检查了什么**从 `commands` 里找实际的验证命令并报告退出结果，`exit_code: 0` 表示进程成功退出，`null` 表示退出结果未核实。各项都保留来源，事件未记录的修改或检查若由 Codex 提及，则标为 Codex 自述。**还差什么**列出未完成或待确认事项。失败时直接说明错误原因。
+5. 用户要续做时，用指定任务的 `thread_id` 调用 `codex_run` 校验并启动。沿用原 `cwd`，或用同一 worktree 中的目录指定目标。用户换任务时省略 `thread_id`。停止时按 `task_id` 调用 `codex_stop`，并用 `codex_result` 确认终态。用户只说“停一下”且目标不明时，先用 `codex_list` 查待处理任务。有多个可能目标时，先问要停哪一项。对尚未确认退出的 `unknown`，沿用旧任务确认流程。`stopping` 表示仍在等待指定任务退出。已写入的修改保留。

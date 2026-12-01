@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "codex": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/server.js"],
+      "tools": {
+        "codex_run": { "eager": true },
+        "codex_result": { "eager": true },
+        "codex_list": { "eager": true },
+        "codex_stop": { "eager": true }
+      }
+    }
+  }
+}
