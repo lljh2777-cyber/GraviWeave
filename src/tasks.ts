@@ -129,6 +129,7 @@ export class Tasks {
     const task: RunningTask = {
       task_id: randomUUID(),
       cwd: directory,
+      prompt,
       prompt_preview: truncate(prompt.trim().replace(/\s+/g, ' '), 80),
       thread_id: threadId,
       thread_verified: false,
@@ -264,7 +265,7 @@ export class Tasks {
     const result = this.history.details(task);
     return {
       ...this.summary(task), runtime: task.runtime, requested_settings: task.requested_settings,
-      notice: task.notice, codex_summary: result.codex_summary,
+      notice: task.notice, prompt: result.prompt, codex_summary: result.codex_summary,
       error: result.full_error ?? task.error, prompt_preview: task.prompt_preview, changed_files: result.changed_files ?? [],
       commands: result.commands ?? [], common_dir: task.workspace?.commonDir ?? null, legacy: !task.workspace,
     };

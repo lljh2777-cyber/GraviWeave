@@ -301,3 +301,27 @@ test('quoting attaches only the explicitly selected task snapshot and can retry 
   assert.doesNotMatch(updates[2], /summary-A/);
   assert.match(status.textContent, /已引用/);
 });
+
+test('task detail displays full dispatch prompt and falls back cleanly for legacy tasks', async () => {
+  const fullPrompt = '第一行：修改入口\n第二行：跑完测试后结束。';
+  const tasks = [
+    { task_id: 'with-prompt', status: 'completed', prompt: fullPrompt, prompt_preview: '第一行：修改入口 第二行：跑完测试后结束。', commands: [] },
+    { task_id: 'legacy-task', status: 'completed', prompt_preview: '历史摘要', commands: [] },
+  ];
+  const { byId } = await loadPanel(({ name, arguments: args }) => {
+    if (name === 'panel_state') return { structuredContent: stateOf(tasks) };
+    assert.equal(name, 'panel_task_detail');
+    return { structuredContent: { task: tasks.find((t) => t.task_id === args.task_id), event_files: [], current: null } };
+  });
+  byId('task-with-prompt').click();
+  await setImmediate();
+  assert.equal(byId('detail-prompt').textContent, fullPrompt);
+  assert.equal(byId('detail-prompt').className, '');
+  assert.equal(byId('prompt-meta').textContent, Array.from(fullPrompt).length + ' 字');
+
+  byId('task-legacy-task').click();
+  await setImmediate();
+  assert.equal(byId('detail-prompt').textContent, '此历史任务未保存完整派工指令。');
+  assert.equal(byId('detail-prompt').className, 'muted');
+  assert.equal(byId('prompt-meta').textContent, '未记录');
+});

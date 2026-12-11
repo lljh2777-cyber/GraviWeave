@@ -323,7 +323,7 @@ test('timestamps reflect accepted dispatch and observed termination', async () =
 test('list keeps a separate single-line preview for each dispatch and continuation', async () => {
   const thread = 'preview-thread';
   const received = [];
-  const { tasks, read, reload } = startStore('prompt-preview', {
+  const { tasks, reload } = startStore('prompt-preview', {
     async *runCodex(_runtime, _cwd, prompt, threadId) {
       received.push(prompt);
       yield { type: 'thread.started', thread_id: threadId ?? thread };
@@ -342,7 +342,8 @@ test('list keeps a separate single-line preview for each dispatch and continuati
   const resumed = tasks.run(followup, alpha, thread);
   assert.equal((await tasks.result(resumed.task_id, 1)).status, 'completed');
   assert.deepEqual(received, [initialPrompt, followup]);
-  assert.equal(JSON.stringify(read()).includes('其余要求只发给 Codex'), false);
+  assert.equal(JSON.stringify(tasks.list()).includes('其余要求只发给 Codex'), false);
+  assert.equal(reload().panelDetail(resumed.task_id).prompt, followup);
   assert.deepEqual(reload().list().tasks.map((task) => [task.task_id, task.prompt_preview]), [
     [resumed.task_id, prefix + '…'], [initial.task_id, exactPreview], ['legacy', undefined],
   ]);

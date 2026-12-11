@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type TaskResultFields = {
+  prompt?: string;
   codex_summary?: string;
   full_error?: string;
   changed_files?: string[];
@@ -58,10 +59,10 @@ export class TaskHistory<T extends TaskRecord> {
     const nextSlots = new Set<number>();
     let freeSlot = 1;
     const rows = tasks.map((task) => {
-      const { codex_summary, full_error, changed_files, commands, ...header } = task;
+      const { prompt, codex_summary, full_error, changed_files, commands, ...header } = task;
       let slot = task.detail_slot ?? this.measured.get(task);
       if (slot === undefined) {
-        const body = JSON.stringify({ task_id: task.task_id, codex_summary, full_error, changed_files, commands });
+        const body = JSON.stringify({ task_id: task.task_id, prompt, codex_summary, full_error, changed_files, commands });
         slot = null;
         if (Buffer.byteLength(body, 'utf8') > inlineLimit) {
           // Never overwrite a file reachable from the last committed tasks.json.

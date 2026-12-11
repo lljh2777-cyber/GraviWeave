@@ -382,6 +382,9 @@ function renderDetail(data) {
   $('detail-progress').textContent = task.error || task.codex_summary || task.progress;
   $('detail-warning').textContent = [task.error && task.codex_summary, task.warning].filter(Boolean).join('\n');
   $('detail-warning').hidden = !$('detail-warning').textContent;
+  $('prompt-meta').textContent = task.prompt ? Array.from(task.prompt).length + ' 字' : '未记录';
+  $('detail-prompt').textContent = task.prompt || '此历史任务未保存完整派工指令。';
+  $('detail-prompt').className = task.prompt ? '' : 'muted';
   $('event-count').textContent = String(data.event_files.length);
   renderFiles('event-files', data.event_files, '暂无文件事件。');
   $('git-count').textContent = current ? current.files.length + ' · 读取于 ' + stamp(data.fetched_at) : '不可用';

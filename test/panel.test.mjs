@@ -198,13 +198,16 @@ test('new panel details keep full results while the existing Codex tools keep bo
       }
     },
   });
-  const done = tasks.run('success', root).task_id;
+  const longPrompt = '第一行：修复主题学习入口\n第二行：' + '详细约束与检查项。'.repeat(12);
+  const done = tasks.run(longPrompt, root).task_id;
   const model = await tasks.result(done, 2);
   assert.equal(model.codex_summary.length, 6000);
   assert.equal(model.commands[0].command.length, 500);
+  assert.equal(model.prompt, undefined);
   const failed = tasks.run('failure', root).task_id;
   assert.equal((await tasks.result(failed, 2)).error.length, 1600);
   const restored = new Tasks(data);
+  assert.equal(restored.panelDetail(done).prompt, longPrompt);
   assert.equal(restored.panelDetail(done).codex_summary, summary);
   assert.deepEqual(restored.panelDetail(done).commands, [{ command, exit_code: 7 }]);
   assert.equal(restored.panelDetail(failed).error, reason);
