@@ -59,8 +59,9 @@ pre { margin: 4px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anyw
 #registration,#composer,#confirm { margin-top: 8px; }
 #detail { display: grid; gap: 12px; }
 #detail-body,#detail-sections { display: grid; gap: 8px; }
+#prompt-section { padding-block: 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 #detail-sections > details { padding-block: 8px; border-top: 1px solid var(--line); }
-#detail-sections summary span { color: var(--muted); font-size: 12px; margin-inline-start: 4px; }
+:is(#prompt-section, #detail-sections) summary span { color: var(--muted); font-size: 12px; margin-inline-start: 4px; }
 #detail-progress, #detail-prompt { font: inherit; }
 #resume-form { padding-top: 8px; border-top: 1px solid var(--line); }
 .compact-only { display: none; }
@@ -124,9 +125,9 @@ footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
 <p id="detail-message" role="status" hidden></p>
 <div id="detail-body" hidden>
 <h2 id="detail-title"></h2><div id="detail-meta" class="row"></div>
+<details id="prompt-section"><summary>派工指令 <span id="prompt-meta"></span></summary><pre id="detail-prompt"></pre></details>
 <section><h3 id="result-title">Codex 总结</h3><pre id="detail-progress"></pre><pre id="detail-warning" class="warn" hidden></pre></section>
 <div id="detail-sections">
-<details><summary>派工指令 <span id="prompt-meta"></span></summary><pre id="detail-prompt"></pre></details>
 <details><summary>本次记录的文件 <span id="event-count"></span></summary><div id="event-files"></div></details>
 <details><summary>当前 Git 未提交改动 <span id="git-count"></span></summary><p id="git-location" class="path"></p><p id="git-warning" class="warn"></p><div id="git-files"></div></details>
 <details><summary>命令与退出码 <span id="command-count"></span></summary><div id="commands"></div></details>
