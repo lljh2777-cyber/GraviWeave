@@ -51,7 +51,7 @@ server.registerTool('codex_run', {
   respond(() => tasks.run(prompt, cwd, thread_id, confirm_exited_task_id, settings)));
 
 server.registerTool('codex_result', {
-  description: '查询任务状态和结果。执行中可等待最多 20 秒。终态返回可取得的文件、命令退出码和 Codex 总结。',
+  description: '查询任务状态和结果。执行中单次最多等待 20 秒；未完成时避免连续循环轮询，长任务请改用定时器（schedule）休眠后再查或通过面板查看。终态返回可取得的文件、命令退出码和 Codex 总结。',
   inputSchema: z.object({
     task_id: identifier,
     wait_seconds: z.number().min(0).max(20).optional(),

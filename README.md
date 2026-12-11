@@ -84,6 +84,7 @@ agy plugin install .
 每次派工或续做都按目标目录当前生效的 Codex 默认值解析省略项。模型优先使用本轮指定值，其次使用插件配置的 `GRAVIWEAVE_MODEL`。可指定的速度为 `fast` 和 `standard`。Standard 可以覆盖本机 Fast。按次选择需要 Codex CLI 0.151.0 或更高版本。任务详情和 `codex_result.requested_settings` 可核对本轮请求；服务端实际采用的处理档位以提供方为准。
 
 - **多 worktree 并行**：用 Git 手动创建 worktree，派工时分别指定目录。同一个 MCP 实例可同时运行不同 worktree 的任务，每个 worktree 一次执行一项。普通目录或 worktree 的执行范围重叠时，后一个任务会收到占用它的任务 ID。
+- **等待长任务省额度**：需要数分钟或 `high`/`xhigh` 推理的任务，避免在对话里连续做 20 秒循环轮询；可让 Antigravity 用 `schedule` 定时器（如 3–5 分钟）休眠后再查，或直接在 GraviWeave 面板查看实时进度（本地刷新，不消耗对话额度）。
 - **查询与续做**：每次执行用 `task_id` 查询或停止。续做用 `thread_id`，执行目录沿用会话原 `cwd`。Git 会话须匹配原项目、worktree 和分支；detached HEAD 须仍指向原提交；历史会话按原 `cwd` 校验并提示缺少原分支记录。
 - **任务列表**：用 `codex_list` 查当前 MCP 实例可见的任务（包括其他对话留下的记录）。传入 Git 目录会查询同项目各个 worktree，并列出路径与所查 worktree 重叠的旧记录；传入普通目录按重叠范围查询；省略 `cwd` 查询该实例的全部项目。
   - `prompt_preview` 来自本次派工或续做的指令，单行合并空白后最多 80 字符（含省略号）。

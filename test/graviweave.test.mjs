@@ -299,6 +299,8 @@ test('timestamps reflect accepted dispatch and observed termination', async () =
   const dispatched = tasks.run('fixture', alpha, undefined, 'orphan');
   assert.equal(new Date(dispatched.started_at).toISOString(), dispatched.started_at);
   assert.equal(dispatched.finished_at, undefined);
+  assert.equal(typeof dispatched.elapsed_seconds, 'number');
+  assert.ok(dispatched.elapsed_seconds >= 0);
   const confirmed = await tasks.result('orphan', 0);
   assert.equal(confirmed.exit_confirmed, true);
   assert.equal(confirmed.started_at, originalStart);
@@ -311,6 +313,7 @@ test('timestamps reflect accepted dispatch and observed termination', async () =
   release.resolve();
   const result = await tasks.result(dispatched.task_id, 1);
   assert.equal(result.started_at, dispatched.started_at);
+  assert.equal(result.elapsed_seconds, undefined);
   assert.equal(new Date(result.finished_at).toISOString(), result.finished_at);
   const saved = read().find((task) => task.task_id === dispatched.task_id);
   assert.equal(saved.finished_at, result.finished_at);

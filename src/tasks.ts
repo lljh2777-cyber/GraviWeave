@@ -321,7 +321,13 @@ export class Tasks {
     const { codex_summary, changed_files, commands } = this.history.details(task);
     const result = { ...this.summary(task), runtime: task.runtime, requested_settings: task.requested_settings,
       codex_summary: codex_summary?.slice(0, 6000), notice: task.notice };
-    return isActive(task.status) ? result : {
+    if (isActive(task.status)) {
+      const started = task.started_at ? Date.parse(task.started_at) : NaN;
+      return Number.isFinite(started)
+        ? { ...result, elapsed_seconds: Math.max(0, Math.floor((Date.now() - started) / 1000)) }
+        : result;
+    }
+    return {
       ...result, changed_files, commands: commands?.map((item) => ({ ...item, command: item.command.slice(0, 500) })),
     };
   }
