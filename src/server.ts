@@ -19,7 +19,7 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.8.0' });
+const server = new McpServer({ name: 'graviweave', version: '0.8.1' });
 const identifier = z.string().trim().min(1);
 let closing = false;
 
@@ -130,6 +130,13 @@ server.registerTool('panel_task_detail', {
   inputSchema: z.object({ task_id: identifier }),
   _meta: appOnly,
 }, ({ task_id }) => respond(() => panel.detail(task_id)));
+
+server.registerTool('panel_file_diff', {
+  description: '按需预览指定任务工作树中一个当前未提交文件的差异或未跟踪文件内容。',
+  annotations: { readOnlyHint: true },
+  inputSchema: z.object({ task_id: identifier, path: z.string().min(1) }),
+  _meta: appOnly,
+}, ({ task_id, path }) => respond(() => panel.fileDiff(task_id, path)));
 
 server.registerTool('panel_confirm_exit', {
   description: '在用户已核实旧执行退出后解除该 unknown 任务的占用。',

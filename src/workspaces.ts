@@ -45,7 +45,7 @@ export function overlaps(first: string, second: string): boolean {
   return contains(first, second) || contains(second, first);
 }
 
-function gitEnvironment() {
+export function gitEnvironment() {
   const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' };
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;

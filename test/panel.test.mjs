@@ -46,7 +46,7 @@ test('panel resource and MCP App tools expose expected metadata and probe state'
       { type: 'global', title: 'GraviWeave' },
     ]);
 
-    for (const name of ['panel_state', 'panel_task_detail', 'panel_projects', 'panel_confirm_exit']) {
+    for (const name of ['panel_state', 'panel_task_detail', 'panel_file_diff', 'panel_projects', 'panel_confirm_exit']) {
       assert.deepEqual(tools.find((tool) => tool.name === name)?._meta?.ui?.visibility, ['app']);
     }
     assert.equal(tools.filter((tool) => tool.name.startsWith('codex_') && !tool._meta?.ui?.visibility).length, 4);
@@ -146,6 +146,10 @@ test('project identity, worktree occupation, exit confirmation and Git status su
   assert.equal(detail.current.files.find((f) => f.original_path === 'old.txt').path, '新 file.txt');
   assert.equal(detail.current.files.find((f) => f.path === 'new/item.txt').status, '??');
   assert.equal(detail.task.commands[0].exit_code, null);
+  assert.equal((await panel.fileDiff('old', '新 file.txt')).kind, 'diff');
+  assert.equal((await panel.fileDiff('old', 'new/item.txt')).kind, 'preview');
+  await assert.rejects(panel.fileDiff('old', '../outside'), /改动列表/);
+  await assert.rejects(panel.fileDiff('old', '.git'), /改动列表/);
   const legacyDetail = await panel.detail('legacy');
   assert.equal(legacyDetail.task.branch, null);
   assert.equal(legacyDetail.current.branch, 'feature');
@@ -177,6 +181,7 @@ test('project identity, worktree occupation, exit confirmation and Git status su
   writeFileSync(join(sibling, 'old.txt'), 'file in a different repository');
   const replaced = await panel.detail('old');
   assert.equal(replaced.current, null);
+  await assert.rejects(panel.fileDiff('old', 'old.txt'), /其他工作区/);
   assert.equal(replaced.event_files[0].uri, null);
   const replacedTree = (await panel.state({ projectId: firstId })).worktrees.find((tree) => tree.path === sibling);
   assert.ok(replacedTree.unavailable);

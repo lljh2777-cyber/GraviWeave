@@ -308,6 +308,45 @@ test('quoting attaches only the explicitly selected task snapshot and can retry 
   assert.match(status.textContent, /已引用/);
 });
 
+test('diff is requested only for a selected Git row and a late response cannot replace a newer preview', async () => {
+  const task = { task_id: 'A', status: 'completed', commands: [] };
+  const files = [{ path: 'a.txt', status: ' M' }, { path: 'b.txt', status: '??' }];
+  const requests = [];
+  const { byId } = await loadPanel(({ name, arguments: args }) => {
+    if (name === 'panel_state') return { structuredContent: stateOf([task]) };
+    if (name === 'panel_task_detail') return { structuredContent: { task, current: { files }, event_files: [files[0]] } };
+    assert.equal(name, 'panel_file_diff');
+    const pending = Promise.withResolvers();
+    requests.push({ ...args, ...pending });
+    return pending.promise;
+  });
+  byId('task-A').click();
+  await setImmediate();
+  assert.equal(requests.length, 0);
+  assert.equal(byId('event-files').find((node) => node.className === 'preview-button'), undefined);
+  const [a, b] = byId('git-files').children;
+  const toggle = (row) => row.find((node) => node.className === 'preview-button');
+  toggle(a).click();
+  toggle(b).click();
+  requests[0].resolve({ structuredContent: { kind: 'diff', text: '+old' } });
+  await setImmediate();
+  assert.deepEqual(requests.map((r) => [r.task_id, r.path]), [['A', 'a.txt'], ['A', 'b.txt']]);
+  requests[1].resolve({ structuredContent: { kind: 'preview', text: '<text>', truncated: true } });
+  await setImmediate();
+  assert.equal(toggle(a).attributes['aria-expanded'], 'false');
+  assert.equal(a.find((node) => node.className === 'file-preview'), undefined);
+  assert.equal(b.find((node) => node.className === 'file-preview').textContent, '<text>');
+  assert.ok(b.find((node) => node.textContent?.includes('已截断')));
+  toggle(b).click();
+  assert.equal(toggle(b).attributes['aria-expanded'], 'false');
+  toggle(a).click();
+  requests[2].resolve({ structuredContent: { kind: 'diff', text: '-before\n+after' } });
+  await setImmediate();
+  assert.equal(a.find((node) => node.className === 'added').textContent, '+after\n');
+  byId('back-detail').click();
+  assert.equal(toggle(a).attributes['aria-expanded'], 'false');
+});
+
 test('task detail displays full dispatch prompt and falls back cleanly for legacy tasks', async () => {
   const fullPrompt = '第一行：修改入口\n第二行：跑完测试后结束。';
   const tasks = [

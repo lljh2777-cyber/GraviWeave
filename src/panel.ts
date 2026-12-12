@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readFileDiff } from './file-diff.js';
 import { type Tasks } from './tasks.js';
 import {
   contains, inspectWorkspace, listWorktrees, pathKey, projectDirectory,
@@ -79,6 +80,18 @@ function collectProjects(rows: PanelRow[], saved: Project[], legacy: Map<string,
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
+}
+
+function taskWorkspace(task: ReturnType<Tasks['panelDetail']>) {
+  const root = task.worktree ?? task.cwd;
+  const directory = projectDirectory(root);
+  const workspace = inspectWorkspace(directory);
+  if (!sameDirectory(directory, root) || (task.common_dir &&
+    (!workspace.commonDir || !sameDirectory(workspace.commonDir, task.common_dir) ||
+      !workspace.worktree || !sameDirectory(workspace.worktree, directory)))) {
+    throw new Error('原目录现已指向其他工作区。');
+  }
+  return { directory, workspace };
 }
 
 function fileUri(root: string, cwd: string, path: string) {
@@ -191,18 +204,22 @@ export class Panel {
     };
   }
 
+  async fileDiff(taskId: string, path: string) {
+    const task = this.tasks.panelDetail(taskId);
+    const { workspace } = taskWorkspace(task);
+    if (!(task.worktree || task.legacy) || !workspace.worktree) throw new Error('此任务没有可核实的 Git worktree 记录。');
+    const change = (await readWorkingChanges(workspace.worktree)).find((file) => file.path === path);
+    if (!change) throw new Error('文件已不在当前改动列表中，请刷新详情。');
+    return readFileDiff(workspace.worktree, change);
+  }
+
   async detail(taskId: string) {
     const task = this.tasks.panelDetail(taskId);
     let root: string | undefined;
     let current: { branch: string | null; worktree: string; files: { status: string; path: string; original_path?: string; uri: string | null }[] } | null = null;
     let warning: string | null = null;
     try {
-      const directory = projectDirectory(task.worktree ?? task.cwd);
-      const workspace = inspectWorkspace(directory);
-      if (!sameDirectory(directory, task.worktree ?? task.cwd) || (task.common_dir &&
-        (!workspace.commonDir || !sameDirectory(workspace.commonDir, task.common_dir) || !workspace.worktree || !sameDirectory(workspace.worktree, directory)))) {
-        throw new Error('原目录现已指向其他工作区。');
-      }
+      const { directory, workspace } = taskWorkspace(task);
       root = directory;
       if ((task.worktree || task.legacy) && workspace.worktree) {
         const tree = workspace.worktree;

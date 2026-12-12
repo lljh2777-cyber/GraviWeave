@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.8.0' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.8.1' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -9,6 +9,7 @@ const compact = window.matchMedia('(width < 640px)');
 const stamp = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 let snapshot, selectedProject, selectedTask, detail, detailRequest, target, confirmation, timer, request, capabilities;
 let again = false, mutating = false, detailGeneration = 0;
+let activeDiff, diffRequest;
 let returnId, returnScroll = 0;
 
 function el(tag, text, className) {
@@ -52,6 +53,7 @@ function tag(task) {
 }
 function selectTask(id) {
   if (id === selectedTask) return;
+  closeDiff();
   if (selectedTask) $('task-' + selectedTask)?.setAttribute('aria-current', 'false');
   selectedTask = id;
   if (id) $('task-' + id)?.setAttribute('aria-current', 'true');
@@ -306,12 +308,62 @@ async function openFile(uri) {
     if (result?.isError) throw Error('宿主未能打开文件。');
   } catch (error) { notice('无法在侧栏打开文件，可使用所列路径。' + (error.code === -32601 ? '' : ' ' + error.message), true); }
 }
-function fileLine(item) {
+function closeDiff() {
+  if (!activeDiff) return;
+  activeDiff.toggle.setAttribute('aria-expanded', 'false');
+  activeDiff.box.hidden = true;
+  activeDiff.box.replaceChildren();
+  activeDiff = null;
+}
+async function toggleDiff(item, toggle, box) {
+  const closing = activeDiff?.toggle === toggle;
+  closeDiff();
+  if (closing) return;
+  const view = { toggle, box };
+  activeDiff = view;
+  toggle.setAttribute('aria-expanded', 'true');
+  box.hidden = false;
+  box.replaceChildren(el('small', '正在读取…'));
+  try {
+    if (diffRequest) await diffRequest.catch(() => {});
+    if (activeDiff !== view) return;
+    const pending = call('panel_file_diff', { task_id: selectedTask, path: item.path });
+    diffRequest = pending;
+    let result;
+    try { result = await pending; } finally { if (diffRequest === pending) diffRequest = null; }
+    if (activeDiff !== view) return;
+    if (result.kind === 'message') {
+      box.replaceChildren(el('small', result.text));
+      return;
+    }
+    const heading = result.kind === 'diff' ? '相对 HEAD 的当前差异' : '当前文件预览';
+    const pre = el('pre', undefined, 'file-preview');
+    if (result.kind === 'diff') {
+      for (const line of result.text.split('\n')) {
+        const tone = line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : '';
+        pre.append(el('span', line + '\n', tone));
+      }
+    } else pre.textContent = result.text;
+    box.replaceChildren(el('small', heading + (result.truncated ? ' · 已截断' : '')), pre);
+  } catch (error) {
+    if (activeDiff === view) box.replaceChildren(el('p', error.message, 'bad'));
+  }
+}
+function fileLine(item, current) {
   const line = el('div', undefined, 'file-row');
   if (item.status) line.append(el('code', item.status));
   const label = item.original_path ? item.original_path + ' → ' + item.path : item.path;
   const inConversation = capabilities?.message || capabilities?.updateModelContext;
   line.append(item.uri && inConversation ? button(label, () => void openFile(item.uri)) : el('code', label));
+  if (current) {
+    const box = el('div', undefined, 'preview-box');
+    box.hidden = true;
+    const action = item.status === '??' ? '预览' : '差异';
+    const toggle = button(action, () => void toggleDiff(item, toggle, box), 'preview-button');
+    toggle.setAttribute('aria-label', action + ' ' + label);
+    toggle.setAttribute('aria-expanded', 'false');
+    line.append(toggle, box);
+  }
   return line;
 }
 function detailMessage(text, className) {
@@ -322,7 +374,7 @@ function detailMessage(text, className) {
 }
 function renderFiles(id, files, empty) {
   $(id).replaceChildren();
-  for (const file of files) $(id).append(fileLine(file));
+  for (const file of files) $(id).append(fileLine(file, id === 'git-files'));
   if (!files.length && empty) $(id).append(el('p', empty, 'muted'));
 }
 function taskReference({ task, event_files, fetched_at }) {
@@ -371,6 +423,7 @@ async function quoteTask() {
   }
 }
 function renderDetail(data) {
+  closeDiff();
   const { task, current } = data;
   $('detail-message').hidden = true;
   $('detail-body').hidden = false;
@@ -420,6 +473,7 @@ function renderDetail(data) {
   $('resume-form').hidden = !canResume(task);
 }
 async function openDetail(id, origin, focusResume = false) {
+  closeDiff();
   const changed = id !== selectedTask;
   if (origin || !selectedTask) {
     returnId = origin?.id || 'task-' + id;
