@@ -251,6 +251,8 @@ test('quoting attaches only the explicitly selected task snapshot and can retry 
     commands: [{ command: 'npm test', exit_code: 0 }, { command: 'lint', exit_code: null }] }));
   tasks[1].codex_summary += '长'.repeat(20000);
   tasks[1].commands = Array.from({ length: 9 }, (_, i) => ({ command: 'check ' + i, exit_code: i }));
+  tasks[1].commands[1].output_tail = '<stderr>只在详情显示';
+  tasks[1].commands[1].output_truncated = true;
   const updates = [], first = Promise.withResolvers();
   const { byId } = await loadPanel(({ name, arguments: args }) => {
     if (name === 'panel_state') return { structuredContent: stateOf(tasks) };
@@ -297,6 +299,10 @@ test('quoting attaches only the explicitly selected task snapshot and can retry 
   assert.equal(updates.length, 3);
   assert.match(updates[2], /task_id: B/);
   assert.match(updates[2], /已记录命令（9）[\s\S]+另有 3 项/);
+  assert.doesNotMatch(updates[2], /只在详情显示/);
+  const output = byId('commands').find((e) => e.className === 'command-output');
+  assert.equal(output.textContent, '<stderr>只在详情显示');
+  assert.ok(byId('commands').find((e) => e.textContent === '失败输出（仅保留末尾）'));
   assert.ok(updates[2].length < 2000);
   assert.doesNotMatch(updates[2], /summary-A/);
   assert.match(status.textContent, /已引用/);

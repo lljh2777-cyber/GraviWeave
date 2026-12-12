@@ -25,7 +25,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       assert.equal(params.serviceTierForTurn, 'default');
       done({ type: 'commandExecution', command: 'other thread' }, { threadId: 'unrelated' });
       done({ type: 'commandExecution', command: 'other turn' }, { turnId: 'earlier' });
-      done({ type: 'commandExecution', id: 'cmd', command: 'check', exitCode: 7, status: 'failed' });
+      done({ type: 'commandExecution', id: 'cmd', command: 'check', exitCode: 7, status: 'failed',
+        aggregatedOutput: 'check failed\n' });
       reply({ turn: { id: turnId, status: 'inProgress' } });
       done({ type: 'fileChange', id: 'patch', status: 'completed', changes: [{ path: 'one.txt', kind: { type: 'add' } }] });
       done({ type: 'agentMessage', id: 'last', text: 'done' });

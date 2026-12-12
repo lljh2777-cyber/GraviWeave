@@ -29,6 +29,9 @@ test('App Server dispatch preserves command and file events and rejects unavaila
   const result = await tasks.result(first.task_id, 5);
   assert.equal(result.status, 'completed', result.error);
   assert.deepEqual(result.commands, [{ command: 'check', exit_code: 7 }]);
+  assert.deepEqual(tasks.panelDetail(first.task_id).commands, [
+    { command: 'check', exit_code: 7, output_tail: 'check failed\n' },
+  ]);
   assert.deepEqual(result.changed_files, ['one.txt']);
   assert.equal(result.codex_summary, 'done');
   assert.deepEqual(result.requested_settings, standard);

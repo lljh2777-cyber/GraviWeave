@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.7.0' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.8.0' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -394,8 +394,17 @@ function renderDetail(data) {
   $('command-count').textContent = String(task.commands.length);
   $('commands').replaceChildren();
   for (const cmd of task.commands) {
+    const failed = (cmd.exit_code != null && cmd.exit_code !== 0) || cmd.output_tail || cmd.output_truncated;
     $('commands').append(el('pre', (cmd.exit_code == null ? '退出码未核实' : '退出码 ' + cmd.exit_code) + '  ' + cmd.command,
-      cmd.exit_code != null && cmd.exit_code !== 0 ? 'bad' : ''));
+      failed ? 'bad' : ''));
+    if (cmd.output_tail) {
+      const output = el('details');
+      output.append(el('summary', cmd.output_truncated ? '失败输出（仅保留末尾）' : '失败输出'),
+        el('pre', cmd.output_tail, 'command-output'));
+      $('commands').append(output);
+    } else if (failed) {
+      $('commands').append(el('small', cmd.output_truncated ? '此条输出已超出任务保留上限。' : '未记录输出。'));
+    }
   }
   if (!task.commands.length) $('commands').append(el('p', '暂无已记录命令。', 'muted'));
   const settings = task.requested_settings;

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { CommandExecutionItem } from '@openai/codex-sdk';
 import { codexError, getCodexRuntime, runCodex, type CodexRuntime, type RunSettings } from './codex.js';
 import { TaskHistory, type TaskResultFields } from './task-history.js';
 import { inspectWorkspace, overlaps, pathKey, projectDirectory, sameDirectory, type Workspace } from './workspaces.js';
@@ -47,6 +48,44 @@ const newestFinishedFirst = (first: Task, second: Task) => (second.finished_orde
 function truncate(text: string, limit: number): string {
   const characters = Array.from(text);
   return characters.length > limit ? characters.slice(0, limit - 1).join('') + '…' : text;
+}
+
+const commandOutputLimit = 4 * 1024;
+const taskOutputLimit = 32 * 1024;
+
+function utf8Tail(text: string, limit: number) {
+  if (!limit) return '';
+  // Bound the temporary buffer even when a single command returned a huge log.
+  const bytes = Buffer.from(text.slice(-limit), 'utf8');
+  let start = Math.max(0, bytes.length - limit);
+  while ((bytes[start] & 0xc0) === 0x80) start++;
+  return bytes.toString('utf8', start);
+}
+
+function recordCommand(commands: RunningTask['commands'], item: CommandExecutionItem) {
+  const command: RunningTask['commands'][number] = { command: item.command, exit_code: item.exit_code ?? null };
+  commands.push(command);
+  const failed = item.status === 'failed' || (item.exit_code != null && item.exit_code !== 0);
+  if (!failed || !item.aggregated_output) return;
+
+  command.output_tail = item.aggregated_output;
+  // Keep the newest failures first, including when a later command fixes the issue.
+  let remaining = taskOutputLimit;
+  for (let i = commands.length - 1; i >= 0; i--) {
+    const entry = commands[i];
+    if (!entry.output_tail) continue;
+    const limit = Math.min(commandOutputLimit, remaining);
+    if (Buffer.byteLength(entry.output_tail) > limit) {
+      entry.output_truncated = true;
+      const tail = utf8Tail(entry.output_tail, limit);
+      if (!tail) {
+        delete entry.output_tail;
+        continue;
+      }
+      entry.output_tail = tail;
+    }
+    remaining -= Buffer.byteLength(entry.output_tail);
+  }
 }
 
 function commandPreview(command: string): string {
@@ -329,7 +368,8 @@ export class Tasks {
         : result;
     }
     return {
-      ...result, changed_files, commands: commands?.map((item) => ({ ...item, command: item.command.slice(0, 500) })),
+      ...result, changed_files,
+      commands: commands?.map(({ command, exit_code }) => ({ command: command.slice(0, 500), exit_code })),
     };
   }
 
@@ -415,7 +455,7 @@ export class Tasks {
               if (event.type === 'item.completed') {
                 runningCommands.delete(item.id);
                 finishedCommands.add(item.id);
-                task.commands.push({ command: item.command, exit_code: item.exit_code ?? null });
+                recordCommand(task.commands, item);
                 updateProgress();
                 this.persist(task, true);
               } else {

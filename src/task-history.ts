@@ -6,7 +6,12 @@ export type TaskResultFields = {
   codex_summary?: string;
   full_error?: string;
   changed_files?: string[];
-  commands?: { command: string; exit_code: number | null }[];
+  commands?: {
+    command: string;
+    exit_code: number | null;
+    output_tail?: string;
+    output_truncated?: true;
+  }[];
 };
 
 type TaskRecord = TaskResultFields & { task_id: string; detail_slot?: number };
