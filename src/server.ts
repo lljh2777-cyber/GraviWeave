@@ -19,7 +19,7 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.8.2' });
+const server = new McpServer({ name: 'graviweave', version: '0.8.3' });
 const identifier = z.string().trim().min(1);
 let closing = false;
 
@@ -127,7 +127,7 @@ server.registerTool('panel_state', {
   description: '查询项目、所选项目的工作目录、占用和任务摘要。',
   annotations: { readOnlyHint: true },
   inputSchema: z.object({
-    project_id: identifier.optional(),
+    project_id: identifier.nullable().optional().describe('传 null 只列出项目，省略时默认选择首个项目。'),
     include_branches: z.boolean().optional(),
     active_only: z.boolean().optional(),
     limit: z.number().int().min(1).max(50).optional(),

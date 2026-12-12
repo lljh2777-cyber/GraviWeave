@@ -186,12 +186,13 @@ export class Panel {
     return createWorktree(project.common_dir, input, this.tasks);
   }
 
-  async state(options: { projectId?: string; activeOnly?: boolean; limit?: number; includeBranches?: boolean } = {}) {
+  async state(options: { projectId?: string | null; activeOnly?: boolean; limit?: number; includeBranches?: boolean } = {}) {
     const saved = this.savedProjects();
     const initialRows = this.tasks.panelRows();
     const legacy = await locateLegacyProjects(initialRows);
     const initial = collectProjects(initialRows, saved, legacy);
-    const selected = initial.find((item) => item.id === options.projectId) ?? initial[0];
+    // Only an omitted ID requests the default. A missing or removed choice must not switch projects.
+    const selected = options.projectId === undefined ? initial[0] : initial.find((item) => item.id === options.projectId);
     let trees: TreeState[] = [];
     let warning: string | null = null;
     if (selected) {

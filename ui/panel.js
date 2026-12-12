@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.8.2' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.8.3' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -139,12 +139,10 @@ function renderProjects() {
   const list = $('projects');
   list.replaceChildren();
   const picker = $('project-select');
+  $('panel').dataset.picking = String(!selectedProject);
+  $('pick-title').hidden = !!selectedProject;
+  picker.hidden = !selectedProject;
   picker.replaceChildren();
-  if (!snapshot.projects.length) {
-    const empty = el('option', '暂无项目');
-    empty.value = ''; empty.disabled = true;
-    picker.append(empty);
-  }
   for (const project of snapshot.projects) {
     const node = button('', () => chooseProject(project.id), 'project');
     node.id = 'project-' + project.id;
@@ -165,6 +163,7 @@ function renderProjects() {
   picker.append(add);
   picker.value = selectedProject || '';
   if (!snapshot.projects.length) list.append(el('p', '暂无项目。可添加本机目录，或从已有对话派工。', 'muted'));
+  if (!selectedProject) list.append(button('＋ 添加项目', addProject, 'compact-only'));
 }
 function renderWorktrees() {
   const project = snapshot.projects.find((item) => item.id === selectedProject);
@@ -383,7 +382,9 @@ async function refresh() {
     do {
       again = false;
       const id = selectedProject;
-      const next = await call('panel_state', id ? { project_id: id } : {});
+      // A manual side-panel launch has no project path. Never infer one from history order.
+      const inConversation = capabilities.message || capabilities.updateModelContext;
+      const next = await call('panel_state', id || inConversation ? { project_id: id ?? null } : {});
       if (selectedProject !== id) { again = true; continue; }
       if (id && id !== next.selected_project) resetProject(next.selected_project);
       const previous = snapshot;
@@ -544,6 +545,22 @@ async function quoteTask() {
     status.hidden = false;
   }
 }
+let summaryExpanded = false;
+function updateSummaryFold() {
+  if (!detail) return;
+  const { task } = detail;
+  const summary = $('detail-progress'), toggle = $('summary-toggle');
+  const canFold = task.codex_summary && !task.error && !live(task);
+  summary.className = canFold && !summaryExpanded ? 'collapsed' : '';
+  toggle.hidden = !canFold || !(summaryExpanded || summary.scrollHeight > summary.clientHeight);
+  toggle.textContent = summaryExpanded ? '收起总结' : '展开总结';
+  toggle.setAttribute('aria-expanded', String(summaryExpanded));
+}
+$('summary-toggle').onclick = () => {
+  summaryExpanded = !summaryExpanded;
+  updateSummaryFold();
+};
+window.addEventListener('resize', updateSummaryFold);
 function renderDetail(data) {
   closeDiff();
   const { task, current } = data;
@@ -555,6 +572,7 @@ function renderDetail(data) {
   $('detail-meta').replaceChildren(tag(task), meta);
   $('result-title').textContent = task.error ? '执行报错' : live(task) ? '当前进度' : 'Codex 总结与状态';
   $('detail-progress').textContent = task.error || task.codex_summary || task.progress;
+  updateSummaryFold();
   $('detail-warning').textContent = [task.error && task.codex_summary, task.warning].filter(Boolean).join('\n');
   $('detail-warning').hidden = !$('detail-warning').textContent;
   $('prompt-meta').textContent = task.prompt ? Array.from(task.prompt).length + ' 字' : '未记录';
@@ -604,6 +622,7 @@ async function openDetail(id, origin, focusResume = false) {
   }
   if (changed) {
     selectTask(id);
+    summaryExpanded = false;
     $('quote-status').hidden = true;
     resetRunDraft('resume');
     for (const disclosure of $('detail-sections').children) disclosure.open = false;

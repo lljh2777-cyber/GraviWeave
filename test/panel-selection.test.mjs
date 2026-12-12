@@ -60,6 +60,47 @@ function stateOf(tasks) {
     selected_project: 'p', worktrees: [{ branch: 'main', path: '/repo', dirty_files: 0 }], total: tasks.length,
     has_live_tasks: tasks.some((t) => t.status === 'running') };
 }
+test('conversation panels wait for an explicit project and keep it across refreshes', async () => {
+  const projects = [
+    { id: 'p', name: 'repo', cwd: '/first/repo', live: 0, unknown: 0 },
+    { id: 'q', name: 'repo', cwd: '/second/repo', live: 0, unknown: 0 },
+  ];
+  const calls = [];
+  const load = (capabilities) => loadPanel(({ name, arguments: args }) => {
+    assert.equal(name, 'panel_state');
+    calls.push({ ...args });
+    const project = args.project_id === undefined ? projects[0] : projects.find((p) => p.id === args.project_id);
+    const tasks = project ? [{ task_id: project.id, status: 'completed' }] : [];
+    return { structuredContent: { ...stateOf(tasks), projects, selected_project: project?.id ?? null,
+      worktrees: project ? [{ path: project.cwd, dirty_files: 0 }] : [] } };
+  }, undefined, { getHostCapabilities: () => ({ serverTools: {}, ...capabilities }) });
+  const { byId } = await load({ updateModelContext: { text: {} } });
+  assert.deepEqual(calls, [{ project_id: null }]);
+  assert.equal(byId('pick-title').hidden, false);
+  assert.equal(byId('new-task').hidden, true);
+  assert.equal(byId('task-section').hidden, true);
+  assert.equal(byId('project-q').children[1].textContent, '/second/repo');
+  byId('project-q').click();
+  await setImmediate();
+  byId('refresh').click();
+  await setImmediate();
+  assert.equal(byId('project-select').value, 'q');
+  assert.equal(byId('new-task').hidden, false);
+  assert.ok(byId('task-q'));
+  assert.deepEqual(calls.slice(1), [{ project_id: 'q' }, { project_id: 'q' }]);
+  projects.pop();
+  byId('refresh').click();
+  await setImmediate();
+  assert.equal(byId('pick-title').hidden, false);
+  assert.equal(byId('new-task').hidden, true);
+  assert.equal(byId('task-q'), undefined);
+  const second = await load({ message: { text: {} } });
+  assert.equal(second.byId('pick-title').hidden, false);
+  const globalPage = await load({});
+  assert.deepEqual(calls.at(-1), {});
+  assert.equal(globalPage.byId('project-select').value, 'p');
+});
+
 test('creating a worktree pins the selected commit, keeps the draft on error, and focuses the new tree', async () => {
   const options = { parent: '/worktrees', separator: '/', default_branch: 'main',
     branches: [{ name: 'main', commit: 'a'.repeat(40) }, { name: 'release', commit: 'b'.repeat(40) }] };
@@ -451,4 +492,44 @@ test('task detail displays full dispatch prompt and falls back cleanly for legac
   assert.equal(byId('detail-prompt').textContent, '此历史任务未保存完整派工指令。');
   assert.equal(byId('detail-prompt').className, 'muted');
   assert.equal(byId('prompt-meta').textContent, '未记录');
+});
+
+test('only overflowing summaries fold and expanding survives refresh for the same task', async () => {
+  const tasks = [
+    { task_id: 'long', status: 'completed', codex_summary: '一行\n'.repeat(60), commands: [] },
+    { task_id: 'short', status: 'completed', codex_summary: '已完成', commands: [] },
+    { task_id: 'failed', status: 'failed', error: '错误\n'.repeat(20), commands: [] },
+  ];
+  const { byId } = await loadPanel(({ name, arguments: args }) => {
+    if (name === 'panel_state') return { structuredContent: stateOf(tasks) };
+    assert.equal(name, 'panel_task_detail');
+    return { structuredContent: { task: tasks.find((t) => t.task_id === args.task_id), current: null, event_files: [] } };
+  });
+  const body = byId('detail-progress'), toggle = byId('summary-toggle');
+  const open = async (id, height) => {
+    body.scrollHeight = height;
+    body.clientHeight = Math.min(height, 168);
+    byId('task-' + id).click();
+    await setImmediate();
+  };
+  await open('long', 1260);
+  assert.equal(body.className, 'collapsed');
+  assert.equal(body.textContent, tasks[0].codex_summary);
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  toggle.click();
+  byId('refresh-detail').click();
+  await setImmediate();
+  assert.equal(body.className, '');
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  toggle.click();
+  assert.equal(body.className, 'collapsed');
+  toggle.click();
+  await open('short', 21);
+  assert.equal(toggle.hidden, true);
+  await open('failed', 420);
+  assert.equal(body.className, '');
+  assert.equal(toggle.hidden, true);
+  await open('long', 1260);
+  assert.equal(toggle.textContent, '展开总结');
 });
