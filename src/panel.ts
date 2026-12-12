@@ -186,7 +186,7 @@ export class Panel {
     return createWorktree(project.common_dir, input, this.tasks);
   }
 
-  async state(options: { projectId?: string | null; activeOnly?: boolean; limit?: number; includeBranches?: boolean } = {}) {
+  async state(options: { projectId?: string; activeOnly?: boolean; limit?: number; includeBranches?: boolean } = {}) {
     const saved = this.savedProjects();
     const initialRows = this.tasks.panelRows();
     const legacy = await locateLegacyProjects(initialRows);

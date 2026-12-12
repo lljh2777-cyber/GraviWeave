@@ -84,11 +84,11 @@ test('panel resource and MCP App tools expose expected metadata and probe state'
     assert.deepEqual(refreshState.tasks, []);
     assert.equal(refreshState.total, 0);
     const added = (await client.callTool({ name: 'panel_projects', arguments: { action: 'add', cwd: root } })).structuredContent;
-    const global = (await client.callTool({ name: 'panel_state', arguments: {} })).structuredContent;
-    assert.equal(global.selected_project, added.project_id);
-    for (const project_id of [null, 'removed-project']) {
+    const defaultState = (await client.callTool({ name: 'panel_state', arguments: {} })).structuredContent;
+    assert.equal(defaultState.selected_project, added.project_id);
+    for (const project_id of ['none', 'removed-project']) {
       const choices = (await client.callTool({ name: 'panel_state', arguments: { project_id } })).structuredContent;
-      assert.deepEqual(choices.projects, global.projects);
+      assert.deepEqual(choices.projects, defaultState.projects);
       assert.equal(choices.selected_project, null);
       assert.deepEqual(choices.worktrees, []);
       assert.deepEqual(choices.tasks, []);

@@ -384,8 +384,13 @@ async function refresh() {
       const id = selectedProject;
       // A manual side-panel launch has no project path. Never infer one from history order.
       const inConversation = capabilities.message || capabilities.updateModelContext;
-      const next = await call('panel_state', id || inConversation ? { project_id: id ?? null } : {});
+      const projectId = id || (inConversation ? 'none' : undefined);
+      const next = await call('panel_state', projectId ? { project_id: projectId } : {});
       if (selectedProject !== id) { again = true; continue; }
+      // An older running server returns the first project for any unknown ID.
+      if (inConversation && next.selected_project && next.selected_project !== id) {
+        Object.assign(next, { selected_project: null, worktrees: [], tasks: [], total: 0 });
+      }
       if (id && id !== next.selected_project) resetProject(next.selected_project);
       const previous = snapshot;
       const projectChanged = !previous || next.selected_project !== previous.selected_project;

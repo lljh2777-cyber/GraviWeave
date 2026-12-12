@@ -75,7 +75,7 @@ test('conversation panels wait for an explicit project and keep it across refres
       worktrees: project ? [{ path: project.cwd, dirty_files: 0 }] : [] } };
   }, undefined, { getHostCapabilities: () => ({ serverTools: {}, ...capabilities }) });
   const { byId } = await load({ updateModelContext: { text: {} } });
-  assert.deepEqual(calls, [{ project_id: null }]);
+  assert.deepEqual(calls, [{ project_id: 'none' }]);
   assert.equal(byId('pick-title').hidden, false);
   assert.equal(byId('new-task').hidden, true);
   assert.equal(byId('task-section').hidden, true);
@@ -360,6 +360,11 @@ test('the quote action requires support for text context updates', async () => {
       getHostCapabilities: () => ({ serverTools: {}, ...capabilities }),
       updateModelContext: () => assert.fail('unsupported context update'),
     });
+    if (capabilities.message || capabilities.updateModelContext) {
+      assert.equal(byId('task-A'), undefined);
+      byId('project-p').click();
+      await setImmediate();
+    }
     byId('task-A').click();
     await setImmediate();
     assert.equal(byId('quote-task').hidden, true);
@@ -395,6 +400,8 @@ test('quoting attaches only the explicitly selected task snapshot and can retry 
     sendMessage() { assert.fail('quoting must not send a user message'); },
   });
   const quote = byId('quote-task'), status = byId('quote-status');
+  byId('project-p').click();
+  await setImmediate();
   byId('task-A').click();
   await setImmediate();
   byId('refresh-detail').click();
