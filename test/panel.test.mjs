@@ -32,7 +32,9 @@ test('panel resource and MCP App tools expose expected metadata and probe state'
     env: stringEnv(),
     stderr: 'pipe',
   });
-  const client = new Client({ name: 'graviweave-panel-test', version: '0.4.2' });
+  const client = new Client({ name: 'graviweave-panel-test', version: '1' }, {
+    capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } },
+  });
 
   try {
     await client.connect(transport);
@@ -46,7 +48,7 @@ test('panel resource and MCP App tools expose expected metadata and probe state'
       { type: 'global', title: 'GraviWeave' },
     ]);
 
-    for (const name of ['panel_state', 'panel_task_detail', 'panel_file_diff', 'panel_projects', 'panel_confirm_exit']) {
+    for (const name of ['panel_state', 'panel_task_detail', 'panel_file_diff', 'panel_projects', 'panel_confirm_exit', 'panel_create_worktree']) {
       assert.deepEqual(tools.find((tool) => tool.name === name)?._meta?.ui?.visibility, ['app']);
     }
     assert.equal(tools.filter((tool) => tool.name.startsWith('codex_') && !tool._meta?.ui?.visibility).length, 4);
@@ -86,7 +88,26 @@ test('panel resource and MCP App tools expose expected metadata and probe state'
     assert.equal(overview.projects.length, 1);
     assert.ok(overview.worktrees.length >= 1);
     assert.equal(overview.has_live_tasks, false);
+    assert.equal(overview.can_create_worktree, true);
+    assert.equal(overview.worktree_options, undefined);
+    const options = await client.callTool({ name: 'panel_state', arguments: { project_id: added.project_id, include_branches: true } });
+    assert.ok(options.structuredContent.worktree_options.branches.length);
     assert.equal((await client.callTool({ name: 'panel_projects', arguments: { action: 'remove', project_id: added.project_id } })).isError, undefined);
+  } finally {
+    await client.close();
+  }
+});
+
+test('a plain MCP client cannot list or call the worktree creation tool', async () => {
+  const client = new Client({ name: 'plain-test', version: '1' });
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: ['dist/server.js'], cwd: root, env: stringEnv(), stderr: 'pipe',
+    }));
+    assert.ok(!(await client.listTools()).tools.some((tool) => tool.name === 'panel_create_worktree'));
+    const result = await client.callTool({ name: 'panel_create_worktree', arguments: {} });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /not found/i);
   } finally {
     await client.close();
   }

@@ -60,6 +60,88 @@ function stateOf(tasks) {
     selected_project: 'p', worktrees: [{ branch: 'main', path: '/repo', dirty_files: 0 }], total: tasks.length,
     has_live_tasks: tasks.some((t) => t.status === 'running') };
 }
+test('creating a worktree pins the selected commit, keeps the draft on error, and focuses the new tree', async () => {
+  const options = { parent: '/worktrees', separator: '/', default_branch: 'main',
+    branches: [{ name: 'main', commit: 'a'.repeat(40) }, { name: 'release', commit: 'b'.repeat(40) }] };
+  const state = stateOf([]);
+  state.projects[0].common_dir = '/repo/.git';
+  state.can_create_worktree = true;
+  const calls = [], writes = [];
+  const creation = Promise.withResolvers();
+  const { byId, document } = await loadPanel(({ name, arguments: args }) => {
+    if (name === 'panel_state') {
+      calls.push({ ...args });
+      return { structuredContent: { ...state, worktree_options: args.include_branches ? options : undefined } };
+    }
+    assert.equal(name, 'panel_create_worktree');
+    writes.push({ ...args });
+    if (writes.length === 1) return { isError: true, content: [{ type: 'text', text: '起始分支已变化，请刷新。' }] };
+    return creation.promise;
+  });
+  const input = (id, value) => { byId(id).value = value; byId(id).oninput(); };
+  const submit = () => byId('tree-form').onsubmit({ preventDefault() {} });
+  assert.equal(byId('new-tree').hidden, false);
+  assert.equal(calls.some((args) => args.include_branches), false);
+  byId('new-tree').click();
+  await setImmediate();
+  assert.equal(byId('tree-base').value, 'main');
+  assert.match(byId('tree-base').children[2].textContent, /release · bbbbbbbb/);
+  byId('tree-base').value = 'release'; byId('tree-base').onchange();
+  input('tree-branch', 'feat/first');
+  assert.equal(byId('tree-directory').value, 'first');
+  input('tree-directory', 'review');
+  input('tree-branch', 'feat/second');
+  assert.equal(byId('tree-target').textContent, '/worktrees/review');
+  byId('refresh').click(); await setImmediate();
+  assert.equal(calls.filter((args) => args.include_branches).length, 1);
+  assert.equal(writes.length, 0);
+  await submit();
+  assert.match(byId('tree-status').textContent, /起始分支已变化/);
+  assert.equal(byId('tree-form').hidden, false);
+  assert.equal(byId('tree-directory').value, 'review');
+  options.branches[1] = { name: 'release', commit: 'c'.repeat(40) };
+  byId('reload-tree-base').click(); await setImmediate();
+  assert.equal(byId('tree-base').value, 'release');
+  const pending = submit();
+  await submit();
+  assert.deepEqual(writes, ['b', 'c'].map((char) => ({
+    project_id: 'p', base_branch: 'release', base_commit: char.repeat(40), branch: 'feat/second', directory: 'review',
+  })));
+  state.worktrees.push({ branch: 'feat/second', path: '/worktrees/review', dirty_files: 0 });
+  creation.resolve({ structuredContent: { path: '/worktrees/review', branch: 'feat/second', warning: '请核对检出结果。' } });
+  await pending;
+  assert.equal(byId('tree-form').hidden, true);
+  assert.match(byId('notice').textContent, /请核对检出结果/);
+  assert.equal(document.activeElement, byId('tree-/worktrees/review'));
+});
+
+test('late branch options cannot open a creation form in another project', async () => {
+  const branches = Promise.withResolvers();
+  const projects = [{ id: 'p', cwd: '/repo', common_dir: '/repo/.git' }, { id: 'q', cwd: '/plain', common_dir: null }];
+  let hostSupportsCreation = true, unavailable = null;
+  const { byId } = await loadPanel(({ name, arguments: args }) => {
+    assert.equal(name, 'panel_state');
+    if (args.include_branches) return branches.promise;
+    const state = stateOf([]);
+    state.worktrees[0].unavailable = unavailable;
+    return { structuredContent: { ...state, projects, selected_project: args.project_id || 'p', can_create_worktree: hostSupportsCreation } };
+  });
+  byId('new-tree').click();
+  byId('project-q').click();
+  await setImmediate();
+  branches.resolve({ structuredContent: { selected_project: 'p', worktree_options: { branches: [], parent: '/parent', separator: '/' } } });
+  await setImmediate();
+  assert.equal(byId('new-tree').hidden, true);
+  assert.equal(byId('tree-form').hidden, true);
+  assert.equal(byId('tree-base').children.length, 0);
+  hostSupportsCreation = false;
+  byId('project-p').click(); await setImmediate();
+  assert.equal(byId('new-tree').hidden, true);
+  hostSupportsCreation = true; unavailable = '裸仓库没有工作目录。';
+  byId('refresh').click(); await setImmediate();
+  assert.equal(byId('new-tree').hidden, true);
+});
+
 test('panel dispatch applies overrides to a single worktree and preserves edits made while submitting', async () => {
   const calls = [];
   const pending = Promise.withResolvers();

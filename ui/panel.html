@@ -35,7 +35,9 @@ textarea { min-height: 72px; resize: vertical; }
 form, .stack { display: grid; gap: 8px; }
 .turn-settings { display: grid; gap: 6px; padding-top: 6px; }
 .turn-settings label { display: grid; gap: 2px; }
-.turn-settings select { width: 100%; padding: 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
+.turn-settings select, #tree-base { width: 100%; padding: 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); }
+#tree-form { min-width: 0; margin-block: 8px; }
+#tree-fields { display: grid; gap: 8px; min-width: 0; border: 0; margin: 0; padding: 0; }
 .layout { display: grid; gap: 20px; align-items: start; }
 aside,.content { min-width: 0; }
 .content { display: grid; gap: 18px; }
@@ -116,8 +118,20 @@ footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
 <div class="content">
 <nav id="view-nav" class="compact-only" aria-label="项目视图" hidden><button id="show-tasks" aria-pressed="true" aria-controls="task-section">任务</button><button id="show-worktrees" aria-pressed="false" aria-controls="workspace-section">工作目录</button></nav>
 <section id="workspace-section" hidden>
-<div class="bar"><h2 id="project-title">工作目录</h2><button id="unregister" type="button" hidden>移除登记</button></div>
+<div class="bar"><h2 id="project-title">工作目录</h2><div class="actions"><button id="new-tree" type="button" aria-controls="tree-form" hidden>新建工作树</button><button id="unregister" type="button" hidden>移除登记</button></div></div>
 <p id="project-path" class="wide-only path"></p><p id="workspace-warning" class="warn"></p>
+<form id="tree-form" class="panel" hidden aria-label="新建工作树">
+<h3>新建工作树</h3>
+<fieldset id="tree-fields">
+<label>起始分支<select id="tree-base" required></select></label>
+<label>新分支<input id="tree-branch" required autocomplete="off" spellcheck="false" placeholder="例如 feat/export"></label>
+<label>目录名<input id="tree-directory" required autocomplete="off" spellcheck="false" aria-describedby="tree-target"></label>
+<p id="tree-target" class="path"></p>
+<p class="muted">工作树从所选提交创建，原工作目录的未提交修改不会带入。</p>
+</fieldset>
+<p id="tree-status" role="status" hidden></p>
+<div class="actions"><button id="create-tree" class="primary" disabled>创建</button><button id="reload-tree-base" type="button" hidden>刷新起点</button><button id="cancel-tree" type="button">取消</button></div>
+</form>
 <div id="worktrees" class="stack"></div>
 <details class="compact-only"><summary>查看完整路径</summary><div id="workspace-paths" class="path"></div></details>
 <div id="confirm" class="panel" hidden><p id="confirm-copy"></p><div class="actions"><button id="confirm-yes">我已确认旧执行退出</button><button id="confirm-no">取消</button></div></div>

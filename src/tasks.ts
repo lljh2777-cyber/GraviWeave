@@ -113,6 +113,7 @@ export class Tasks {
   private records: Task[];
   private finishedOrder = 0;
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private readonly creating = new Set<string>();
 
   constructor(directory: string, private readonly deps: TaskDependencies = {}) {
     this.history = new TaskHistory(directory);
@@ -156,6 +157,7 @@ export class Tasks {
     }
 
     const directoryScope = workspace.worktree ?? directory;
+    if (this.isCreatingWorktree(directoryScope)) throw new Error('工作树正在创建，请稍后派工。');
     if (confirmExitedTaskId) this.confirmExit(confirmExitedTaskId, directoryScope);
     const blocker = this.findBlocker(directoryScope);
     if (blocker) {
@@ -242,6 +244,17 @@ export class Tasks {
   occupation(directoryScope: string) {
     const task = this.findBlocker(directoryScope);
     return task ? { task_id: task.task_id, status: task.status } : null;
+  }
+
+  isCreatingWorktree(directory: string) {
+    return [...this.creating].some((path) => overlaps(path, directory));
+  }
+
+  reserveWorktree(directory: string) {
+    if (this.isCreatingWorktree(directory)) throw new Error('工作树正在创建，请勿重复提交。');
+    if (this.occupation(directory)) throw new Error('目标目录与正在执行或待核对的任务范围重叠。');
+    this.creating.add(directory);
+    return () => this.creating.delete(directory);
   }
 
   async result(taskId: string, waitSeconds: number) {

@@ -100,7 +100,7 @@ export function inspectWorkspace(cwd: string): Workspace {
 
 const execGit = promisify(execFile);
 
-async function readGit(cwd: string, args: string[]) {
+export async function readGit(cwd: string, args: string[]) {
   const { stdout } = await execGit('git', ['--no-optional-locks', ...args], {
     cwd, env: gitEnvironment(), encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 16 * 1024 * 1024,
   });

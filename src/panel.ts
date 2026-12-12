@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createWorktree, worktreeOptions, type CreateWorktree } from './create-worktree.js';
 import { readFileDiff } from './file-diff.js';
 import { type Tasks } from './tasks.js';
 import {
@@ -146,6 +147,7 @@ export class Panel {
 
   private async worktreeState(commonDir: string, tree: WorktreeInfo): Promise<TreeState> {
     if (tree.unavailable) return { ...tree, dirty_files: null };
+    if (this.tasks.isCreatingWorktree(tree.path)) return { ...tree, unavailable: '工作树正在创建。', dirty_files: null };
     // The global page and sidebars share this instance's three Git inspection slots.
     if (this.freeWorktreeSlots > 0) this.freeWorktreeSlots--;
     else await new Promise<void>((resolve) => this.worktreeWaiters.push(resolve));
@@ -176,7 +178,15 @@ export class Panel {
     return Promise.all(worktrees.map((tree) => this.worktreeState(commonDir, tree)));
   }
 
-  async state(options: { projectId?: string; activeOnly?: boolean; limit?: number } = {}) {
+  async createWorktree(input: CreateWorktree) {
+    const rows = this.tasks.panelRows();
+    const projects = collectProjects(rows, this.savedProjects(), await locateLegacyProjects(rows));
+    const project = projects.find((item) => item.id === input.project_id);
+    if (!project?.common_dir) throw new Error('找不到指定的 Git 项目，请刷新后重试。');
+    return createWorktree(project.common_dir, input, this.tasks);
+  }
+
+  async state(options: { projectId?: string; activeOnly?: boolean; limit?: number; includeBranches?: boolean } = {}) {
     const saved = this.savedProjects();
     const initialRows = this.tasks.panelRows();
     const legacy = await locateLegacyProjects(initialRows);
@@ -191,6 +201,11 @@ export class Panel {
     const rows = this.tasks.panelRows();
     const projects = collectProjects(rows, this.savedProjects(), legacy);
     const project = projects.find((item) => item.id === selected?.id);
+    let worktree_options;
+    if (options.includeBranches) {
+      if (!project?.common_dir || project.id !== options.projectId) throw new Error('请重新选择 Git 项目。');
+      worktree_options = await worktreeOptions(project.common_dir, trees[0]);
+    }
     const matches = project ? rows.filter((row) => {
       if (options.activeOnly && !(row.status === 'running' || row.status === 'stopping' || (row.status === 'unknown' && !row.exit_confirmed))) return false;
       return projectForRow(row, legacy).id === project.id;
@@ -200,7 +215,7 @@ export class Panel {
       data_dir: this.meta.dataDirectory, fetched_at: new Date().toISOString(),
       projects, selected_project: project?.id ?? null, has_live_tasks: projects.some((item) => item.live > 0),
       worktrees: project ? trees.map((tree) => ({ ...tree, occupied_by: this.tasks.occupation(tree.path) })) : [],
-      warning, total: matches.length, tasks: options.limit ? matches.slice(0, options.limit) : matches,
+      worktree_options, warning, total: matches.length, tasks: options.limit ? matches.slice(0, options.limit) : matches,
     };
   }
 

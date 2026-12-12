@@ -1,5 +1,5 @@
 /* global App, applyDocumentTheme, applyHostStyleVariables, McpUiOpenLinkResultSchema */
-const app = new App({ name: 'GraviWeave', version: '0.8.1' }, {});
+const app = new App({ name: 'GraviWeave', version: '0.8.2' }, {});
 const $ = (id) => document.getElementById(id);
 const labels = { running: '运行中', stopping: '正在停止', cancelled: '已停止', completed: '已完成', failed: '失败', unknown: '待核对' };
 const live = (task) => task.status === 'running' || task.status === 'stopping';
@@ -10,6 +10,7 @@ const stamp = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour1
 let snapshot, selectedProject, selectedTask, detail, detailRequest, target, confirmation, timer, request, capabilities;
 let again = false, mutating = false, detailGeneration = 0;
 let activeDiff, diffRequest;
+let treeDraft;
 let returnId, returnScroll = 0;
 
 function el(tag, text, className) {
@@ -101,6 +102,7 @@ function showTab(tab) {
 }
 function resetProject(id) {
   selectedProject = id;
+  closeTreeForm();
   closeComposer();
   closeDetail(false);
   cancelConfirm();
@@ -167,6 +169,10 @@ function renderProjects() {
 function renderWorktrees() {
   const project = snapshot.projects.find((item) => item.id === selectedProject);
   $('view-nav').hidden = $('workspace-section').hidden = $('task-section').hidden = $('new-task').hidden = !project;
+  const mainTree = snapshot.worktrees[0];
+  const canCreate = snapshot.can_create_worktree && project?.common_dir && mainTree && !mainTree.unavailable;
+  $('new-tree').hidden = !canCreate || !!treeDraft;
+  if (treeDraft) updateTreeForm(!!canCreate);
   if (!project) return;
   $('project-title').textContent = project.name;
   $('project-path').textContent = project.cwd;
@@ -179,6 +185,8 @@ function renderWorktrees() {
   paths.replaceChildren(el('p', '项目 · ' + project.cwd));
   for (const tree of snapshot.worktrees) {
     const row = el('div', undefined, 'item');
+    row.id = 'worktree-row-' + tree.path;
+    row.tabIndex = -1;
     const bar = el('div', undefined, 'bar');
     const attributes = el('div', undefined, 'row');
     const location = tree.branch || (tree.commit ? 'detached ' + tree.commit.slice(0, 8) : tree.path.split(/[\\/]/).pop() || tree.path);
@@ -204,6 +212,120 @@ function renderWorktrees() {
     paths.append(el('p', location + ' · ' + tree.path));
     if (tree.unavailable) row.append(el('p', tree.unavailable, 'warn'));
     items.append(row);
+  }
+}
+function closeTreeForm() {
+  if (treeDraft) $('new-tree').hidden = !treeDraft.available;
+  treeDraft = null;
+  $('tree-form').hidden = true;
+}
+function treeStatus(text, error = false) {
+  $('tree-status').textContent = text;
+  $('tree-status').hidden = !text;
+  $('tree-status').className = error ? 'bad' : 'muted';
+}
+function updateTreeForm(available = treeDraft.available) {
+  const draft = treeDraft;
+  draft.available = available;
+  const directory = $('tree-directory').value.trim();
+  const options = draft.options;
+  $('tree-target').textContent = options && directory
+    ? options.parent + (options.parent.endsWith(options.separator) ? '' : options.separator) + directory : '';
+  const disabled = draft.busy || !options || !available;
+  $('tree-fields').disabled = disabled;
+  $('create-tree').disabled = disabled || !$('tree-base').value || !$('tree-branch').value.trim() || !directory;
+}
+async function readTreeBranches() {
+  const draft = treeDraft;
+  if (!draft || draft.busy) return;
+  const previous = $('tree-base').value;
+  draft.busy = true;
+  $('reload-tree-base').hidden = true;
+  treeStatus('正在读取本地分支…');
+  updateTreeForm();
+  try {
+    const result = await call('panel_state', { project_id: draft.project, include_branches: true });
+    if (treeDraft !== draft) return;
+    if (result.selected_project !== draft.project || !result.worktree_options) throw Error(result.warning || '无法读取此项目的本地分支。');
+    const options = result.worktree_options;
+    draft.options = options;
+    const select = $('tree-base');
+    const placeholder = el('option', '选择起始分支');
+    placeholder.value = '';
+    select.replaceChildren(placeholder);
+    for (const base of options.branches) {
+      const option = el('option', base.name + ' · ' + base.commit.slice(0, 8));
+      option.value = base.name;
+      select.append(option);
+    }
+    const preferred = previous || options.default_branch;
+    select.value = options.branches.some((base) => base.name === preferred) ? preferred : '';
+    treeStatus(options.branches.length ? '' : '项目还没有本地分支提交。');
+    $('reload-tree-base').hidden = !!options.branches.length;
+  } catch (error) {
+    if (treeDraft !== draft) return;
+    draft.options = null;
+    treeStatus(error.message, true);
+    $('reload-tree-base').hidden = false;
+  } finally {
+    if (treeDraft === draft) {
+      draft.busy = false;
+      updateTreeForm();
+      if (draft.options?.branches.length && document.activeElement === $('cancel-tree')) {
+        $($('tree-base').value ? 'tree-branch' : 'tree-base').focus();
+      }
+    }
+  }
+}
+function openTreeForm() {
+  if (treeDraft || $('new-tree').hidden) return;
+  treeDraft = { project: selectedProject, available: true, options: null, busy: false, customDirectory: false };
+  $('tree-base').replaceChildren();
+  $('tree-base').value = $('tree-branch').value = $('tree-directory').value = '';
+  $('new-tree').hidden = true;
+  $('tree-form').hidden = false;
+  $('cancel-tree').disabled = false;
+  $('cancel-tree').focus();
+  void readTreeBranches();
+}
+async function createWorktree(event) {
+  event.preventDefault();
+  const draft = treeDraft;
+  if (!draft || $('create-tree').disabled) return;
+  const base = draft.options.branches.find((item) => item.name === $('tree-base').value);
+  if (!base) return;
+  draft.busy = true;
+  $('cancel-tree').disabled = true;
+  $('reload-tree-base').hidden = true;
+  treeStatus('正在创建工作树…');
+  updateTreeForm();
+  try {
+    const result = await call('panel_create_worktree', {
+      project_id: draft.project, base_branch: base.name, base_commit: base.commit,
+      branch: $('tree-branch').value.trim(), directory: $('tree-directory').value.trim(),
+    });
+    await refresh();
+    if (treeDraft !== draft) return;
+    closeTreeForm();
+    notice('已创建工作树 · ' + result.branch + (result.warning ? '。' + result.warning : ''));
+    if (result.warning) $('notice').className = 'warn';
+    const entry = $('tree-' + result.path) || $('worktree-row-' + result.path);
+    if (entry) {
+      showTab('worktrees');
+      entry.focus({ preventScroll: true });
+      entry.scrollIntoView({ block: 'nearest' });
+    }
+  } catch (error) {
+    if (treeDraft !== draft) return;
+    treeStatus(error.message, true);
+    $('reload-tree-base').hidden = false;
+    await refresh();
+  } finally {
+    if (treeDraft === draft) {
+      draft.busy = false;
+      $('cancel-tree').disabled = false;
+      updateTreeForm();
+    }
   }
 }
 function taskMeta(task) {
@@ -525,6 +647,19 @@ $('project-select').onchange = (event) => {
 };
 $('show-tasks').onclick = () => showTab('tasks');
 $('show-worktrees').onclick = () => showTab('worktrees');
+$('new-tree').onclick = openTreeForm;
+$('cancel-tree').onclick = () => { closeTreeForm(); $('new-tree').focus(); };
+$('reload-tree-base').onclick = () => void readTreeBranches();
+$('tree-base').onchange = () => updateTreeForm();
+$('tree-branch').oninput = () => {
+  if (!treeDraft.customDirectory) $('tree-directory').value = $('tree-branch').value.trim().split('/').pop();
+  updateTreeForm();
+};
+$('tree-directory').oninput = () => {
+  treeDraft.customDirectory = $('tree-directory').value !== $('tree-branch').value.trim().split('/').pop();
+  updateTreeForm();
+};
+$('tree-form').onsubmit = createWorktree;
 $('new-task').onclick = () => {
   showTab('worktrees');
   $('show-worktrees').focus();

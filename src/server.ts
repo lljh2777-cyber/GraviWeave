@@ -19,7 +19,7 @@ const panelMeta = {
 };
 const panel = new Panel(tasks, panelMeta);
 const appOnly = { ui: { visibility: ['app'] } };
-const server = new McpServer({ name: 'graviweave', version: '0.8.1' });
+const server = new McpServer({ name: 'graviweave', version: '0.8.2' });
 const identifier = z.string().trim().min(1);
 let closing = false;
 
@@ -103,16 +103,40 @@ server.registerTool('graviweave_panel', {
   },
 }, () => ({ content: [{ type: 'text', text: '已打开 GraviWeave 任务控制台。' }] }));
 
+// The CLI ignores UI visibility. Only expose the Git write tool to a UI client.
+function supportsPanel() {
+  return !!server.server.getClientCapabilities()?.extensions?.['io.modelcontextprotocol/ui'];
+}
+
+server.server.oninitialized = () => {
+  if (!supportsPanel()) return;
+  server.registerTool('panel_create_worktree', {
+    description: '从已确认的本地分支提交创建新分支及同级工作树。',
+    inputSchema: z.object({
+      project_id: identifier,
+      base_branch: identifier,
+      base_commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+      branch: z.string().min(1),
+      directory: z.string().min(1),
+    }),
+    _meta: appOnly,
+  }, (input) => respond(() => panel.createWorktree(input)));
+};
+
 server.registerTool('panel_state', {
   description: '查询项目、所选项目的工作目录、占用和任务摘要。',
   annotations: { readOnlyHint: true },
   inputSchema: z.object({
     project_id: identifier.optional(),
+    include_branches: z.boolean().optional(),
     active_only: z.boolean().optional(),
     limit: z.number().int().min(1).max(50).optional(),
   }),
   _meta: appOnly,
-}, ({ project_id, active_only, limit }) => respond(() => panel.state({ projectId: project_id, activeOnly: active_only, limit })));
+}, ({ project_id, active_only, limit, include_branches }) => respond(async () => ({
+  ...await panel.state({ projectId: project_id, activeOnly: active_only, limit, includeBranches: include_branches }),
+  can_create_worktree: supportsPanel(),
+})));
 
 server.registerTool('panel_projects', {
   description: '登记或移除手动添加的项目目录。',
